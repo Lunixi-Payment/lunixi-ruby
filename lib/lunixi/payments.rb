@@ -3,7 +3,7 @@
 module Lunixi
   # Explicit payment routes. The advanced Client#request method covers other
   # documented endpoints without pretending to validate their entire DTO schema.
-  class Payments
+  class Payments # rubocop:disable Metrics/ClassLength -- one method per catalog operation
     BASE = '/api/v1/payments'
     BIN_BASE = '/api/v1/bin'
     PDF_ACCEPT = 'application/pdf, application/json'
@@ -212,6 +212,39 @@ module Lunixi
       body['amount'] = minor!(amount) unless amount.equal?(OMITTED_AMOUNT)
       body['reason'] = reason!(reason) unless reason.nil?
       client.request('POST', "#{BASE}/#{payment_id}/refund", body: body, idempotency_key: Client.idempotency_key!(idempotency_key))
+    end
+
+    # Refund a captured LIVE payment to the buyer's wallet in your wallet program instead of the card
+    # (POST /payments/{id}/refund-to-wallet, permission payment:refund-to-wallet, signed; the idempotency
+    # key is required, as for refund).
+    #
+    # request takes only REFUND_TO_WALLET_FIELDS (String or Symbol keys, camelCase or snake_case): amount
+    # (positive canonical minor-unit string; leave it out to refund the remaining refundable amount),
+    # reason, programId (leave it out when you run a single program) and customerId (your own id of the
+    # buyer, a STRONG match; without it only the phone recorded on the order is tried, a WEAK match). When
+    # no wallet user is found the refund goes to the card. Marketplace / split payments are refused. Any
+    # other field raises ConfigurationError before sending; an empty request sends no body. A payment paid
+    # WITH the wallet is refunded with refund and only in full (WALLET_PARTIAL_REFUND_UNSUPPORTED).
+    # @return [Hash] the payment envelope, as refund answers
+    def refund_to_wallet(payment_id, request = {}, idempotency_key:)
+      path = "#{BASE}/#{identifier!(payment_id)}/refund-to-wallet"
+      body = RefundToWalletRules.body!(request, REFUND_TO_WALLET_FIELDS, 'refund_to_wallet')
+      key = Client.idempotency_key!(idempotency_key)
+      client.request('POST', path, body: body.empty? ? nil : body, idempotency_key: key)
+    end
+
+    # Read-only: can refund_to_wallet be offered for this payment, to whom (masked) and how strong is the
+    # match (POST /payments/{id}/refund-to-wallet/eligibility, same permission, signed, no idempotency key;
+    # a POST keeps customerId out of URLs and logs). request takes only REFUND_TO_WALLET_ELIGIBILITY_FIELDS
+    # (customerId, programId); an empty request sends {}. Answer data: eligible, matchedBy
+    # (RefundToWalletMatchedBy), matchStrength (RefundToWalletMatchStrength), maskedTarget,
+    # defaultDestination (always CARD), reason (RefundToWalletEligibilityReason). Nothing moves until
+    # refund_to_wallet is called.
+    # @return [Hash] the gateway envelope, unmodified
+    def refund_to_wallet_eligibility(payment_id, request = {})
+      path = "#{BASE}/#{identifier!(payment_id)}/refund-to-wallet/eligibility"
+      body = RefundToWalletRules.body!(request, REFUND_TO_WALLET_ELIGIBILITY_FIELDS, 'refund_to_wallet_eligibility')
+      client.request('POST', path, body: body)
     end
 
     # Void an authorization without inventing a settlement success result. On a PROCESSING payment with an

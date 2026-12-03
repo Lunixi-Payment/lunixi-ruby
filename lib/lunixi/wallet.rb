@@ -18,11 +18,16 @@ module Lunixi
   # WALLET_NOT_FOUND otherwise).
   #
   # Answers are the envelope's data; lists return a Lunixi::ListPage.
+  #
+  # Customer sessions: customer_sessions opens a merchant-vouched session for an end user created with
+  # customerContact (permission wallet:customer-session:create); portal(customer_key:, token_store:) then
+  # calls the customer's own portal routes with that session.
   class Wallet
     attr_reader :programs, :end_users, :wallets, :deposits, :corporate, :fees, :transfers, :withdrawals, :operations, :topups,
-                :payments, :qr, :bulk_payouts
+                :payments, :qr, :bulk_payouts, :customer_sessions
 
-    def initialize(client)
+    def initialize(client, clock: -> { Time.now.utc }, sleeper: ->(seconds) { sleep(seconds) })
+      @client = client
       @invoker = WalletInvoker.new(client)
       @programs = WalletPrograms.new(@invoker)
       @end_users = WalletEndUsers.new(@invoker)
@@ -37,11 +42,29 @@ module Lunixi
       @payments = WalletPayments.new(@invoker)
       @qr = WalletQr.new(@invoker)
       @bulk_payouts = WalletBulkPayouts.new(@invoker)
+      @customer_sessions = WalletCustomerSessions.new(@invoker)
+      # One refresher per client: the single-flight lock is per customer across every portal client this
+      # Lunixi::Client hands out.
+      @customer_tokens = WalletCustomerTokens.new(@customer_sessions, clock: clock, sleeper: sleeper)
     end
 
     # Checks that the key reaches the wallet (signature, product, a wallet:*:manage permission).
     def ping
       @invoker.data('ping')
+    end
+
+    # The customer's own portal routes (/api/portal/v1/wallet/me/*) with a merchant-vouched session. Every
+    # call carries Authorization: Bearer <accessToken> and the Ed25519 signature of this client's key (the
+    # key that opened the session); the merchant access token is never sent.
+    #
+    # customer_key names the customer in token_store (for example "#{program_id}:#{external_customer_id}");
+    # token_store keeps the session tokens (get / set / delete, optional with_lock; encrypted at rest by
+    # you). The access token is refreshed when it expires within refresh_skew_seconds (0–600) or the
+    # gateway reports it expired, one refresh at a time per customer.
+    # end_user_ip: the end user's IP (IPv4 or IPv6), sent as X-Lunixi-End-User-Ip on every portal call.
+    def portal(customer_key:, token_store:, refresh_skew_seconds: WalletPortal::DEFAULT_REFRESH_SKEW_SECONDS, end_user_ip: nil)
+      WalletPortal.new(@client, @customer_tokens, customer_key: customer_key, token_store: token_store,
+                                                  refresh_skew_seconds: refresh_skew_seconds, end_user_ip: end_user_ip)
     end
 
     def inspect
@@ -84,15 +107,19 @@ module Lunixi
     end
 
     # The raw answer of one route. params: path segments by name; body: the request Hash; query: filters.
-    def call(name, params: {}, body: nil, query: nil, idempotency_key: nil)
+    # end_user_ip is sent as X-Lunixi-End-User-Ip; max_retries: 0 sends a single attempt; reauth: false
+    # turns the 401 re-authentication off (see Client#request).
+    def call(name, params: {}, body: nil, query: nil, idempotency_key: nil, end_user_ip: nil, max_retries: nil, reauth: true)
       route = WALLET_ROUTES.fetch(name)
       path = RouteRequest.path!(route['path'], params)
-      filters = RouteRequest.query!(query, route['query'] || [], name)
+      filters = filters_for(name, route, query)
       payload = body_for(name, route, body)
       key = key_for(name, route, idempotency_key)
+      ip = WalletRules.end_user_ip!(end_user_ip) unless end_user_ip.nil?
       binary = route['binary'] == true
       @client.request(route['method'], path, body: payload, query: filters, idempotency_key: key, binary: binary,
-                                             accept: binary ? QR_IMAGE_ACCEPT : Client::ACCEPT_JSON)
+                                             accept: binary ? QR_IMAGE_ACCEPT : Client::ACCEPT_JSON,
+                                             max_retries: max_retries, reauth: reauth, end_user_ip: ip)
     end
 
     def data(name, **)
@@ -116,6 +143,12 @@ module Lunixi
 
     private
 
+    def filters_for(name, route, query)
+      return WalletRules.query!(name, route, query) if route.key?('rules') || route.key?('requiredQuery')
+
+      RouteRequest.query!(query, route['query'] || [], name)
+    end
+
     def body_for(name, route, body)
       unless route.key?('required') || route.key?('optional')
         raise ConfigurationError, "#{name} takes no body." unless body.nil? || body == {}
@@ -129,6 +162,8 @@ module Lunixi
         nested = WALLET_NESTED_FIELDS["#{name}.#{field}"]
         plain[field] = rows!(plain[field], nested, "#{name}.#{field}") if nested
       end
+      plain = WalletRules.apply!(name, route['rules'], plain) if route['rules']
+      plain['customerContact'] = WalletRules.customer_contact!(name, plain) if plain.key?('customerContact')
       plain
     end
 
@@ -145,9 +180,10 @@ module Lunixi
 
     def key_for(name, route, key)
       return self.class.idempotency_key!(key, name) if route['idempotencyKey']
-      raise ConfigurationError, "#{name} does not take an Idempotency-Key." unless key.nil?
+      return nil if key.nil?
+      raise ConfigurationError, "#{name} does not take an Idempotency-Key." unless route['idempotencyKeyOptional']
 
-      nil
+      self.class.idempotency_key!(key, name)
     end
   end
 end

@@ -94,6 +94,7 @@ HTTP 2xx, token, dönüş sayfası veya devam eden split durumu tahsilat kanıt�
 | Adres sözlüğü | `reference.list_provinces`, `reference.list_districts(province_code)`, `reference.list_neighborhoods(district_code)` |
 | Capture | `payments.capture(id, idempotency_key:)` |
 | Tam/kısmi iade | `payments.refund(id, idempotency_key:, reason: nil)` |
+| Cüzdana iade | `payments.refund_to_wallet(id, { amount:, reason:, programId:, customerId: }, idempotency_key:)` (POST `/payments/{id}/refund-to-wallet`, imzalı, `payment:refund-to-wallet` izni; tahsil edilmiş LIVE ödemeyi alıcının cüzdanına iade eder; `customerId` = STRONG eşleşme, yoksa siparişteki telefon = WEAK; cüzdan kullanıcısı bulunamazsa iade karta gider; marketplace / split ödemeler reddedilir; boş istek = kalan tutar, gövde gönderilmez), `payments.refund_to_wallet_eligibility(id, { customerId:, programId: })` (POST `…/refund-to-wallet/eligibility`, imzalı, salt okuma, anahtarsız) → `eligible`, `matchedBy`, `matchStrength`, `maskedTarget`, `defaultDestination` (`CARD`), `reason` |
 | Provizyon iptali | `payments.void(id, idempotency_key:)` |
 | Çoklu ödeme | `payments.split(body, idempotency_key:)` |
 | Split durum/liste/iade | `payments.get_split(id)`, `payments.list_splits(**filters)`, `payments.refund_split(id, amount:, idempotency_key:, reason: nil)` |
@@ -109,7 +110,7 @@ HTTP 2xx, token, dönüş sayfası veya devam eden split durumu tahsilat kanıt�
 | Fiziki POS ödemeleri | `physical_pos.create_payment(request, idempotency_key:)`, `create_reversal(payment_id, request, idempotency_key:)`, `cancel_payment`, `get_payment`, `list_payments`, `list_transactions`, `get_transaction`, `list_ambiguous_payments` |
 | Fiziki POS raporları ve gün sonu | `physical_pos.get_sales_summary`, `get_tax_summary`, `list_settlements`, `start_settlement(device_id, idempotency_key: nil)`, `list_settlement_runs`, `get_settlement_run` |
 | Fiziki POS yönetimi | `physical_pos_management` mağazalar, kasalar, terminaller (banka ve sağlayıcı satırları, cihaz bağlantıları), cihazlar ve kimlik anahtarları, gün sonu politikaları, katalog ve genel görünüm |
-| Cüzdan | `wallet.ping`, `wallet.end_users`, `wallets`, `deposits`, `corporate`, `fees`, `transfers`, `withdrawals`, `operations`, `topups`, `payments`, `qr`, `bulk_payouts` |
+| Cüzdan | `wallet.ping`, `wallet.end_users`, `wallets`, `deposits`, `corporate`, `fees`, `transfers`, `withdrawals`, `operations`, `topups`, `payments`, `qr`, `bulk_payouts`, `customer_sessions`, `wallet.portal` |
 | Banka hesapları | `bank_connect.list_banks`, `list_connections`, `get_connection`, `list_accounts`, `get_account`, `request_sync`, `list_balances`, `list_transactions`, `get_transaction` |
 | Banka transferleri ve döviz | `bank_connect.transfers.list_purposes`, `preview(request)`, `create(request, idempotency_key: nil)`, `list`, `get`; `bank_connect.transfer_recipients.list`, `iterate`, `create`, `update(recipient_id, changes)`, `delete`; `bank_connect.fx.list_rates`, `create_quote`, `create_order(request, idempotency_key: nil)`, `list_orders`, `get_order` |
 | POS hesapları (banka kayıtları) | `bank_connect.pos_accounts.list_accounts`, `get_account`, `list_terminals`, `list_transactions`, `list_statement`, `get_day_summary(pos_account_id, business_date)`, `request_sync` (ve `iterate_*` biçimleri) |
@@ -269,6 +270,14 @@ lunixi.wallet.transfers.complete_w2w(step['operationId'], { endUserId: end_user_
 ```
 
 Para iki adımda hareket eder: `initiate_*` limiti ayırır, `complete_*` aynı `integrityHash` ve `nonce` ile kesinleştirir (SDK `operationId` değerini gövdeye koyar). Listeler `Lunixi::ListPage` döndürür (`items`, `next_cursor`, `has_more?`); `iterate` bütün sayfaları gezer. `qr.image` görsel baytlarını döndürür. `end_users.freeze_end_user(end_user_id, ...)` bir son kullanıcıyı dondurur (`Object#freeze` anlamını korusun diye bu adı taşır).
+
+### Müşteri oturumu ve portal
+
+`customerContact: { email: }` ile oluşturulan son kullanıcı (`externalCustomerId` ve `accountType: 'PERSONAL'` gerekir; adres kalıcı olarak sabitlenir) tüccar onaylı bir müşteri oturumu açabilir. Anahtarın `wallet:customer-session:create` yetkisi olmalıdır; eksik yetki 403 `auth.permission.forbidden` döner. Kod, platformun seçtiği kanaldan sabitlenen adrese gider; kanal parametresi yoktur.
+
+`wallet.customer_sessions.start` `Idempotency-Key` ister; `resend` ve `complete` anahtarı yalnız verdiğinizde gönderir; `refresh` ve `revoke` anahtar almaz. Beş çağrının hepsi tek kez gönderilir (5xx veya ağ hatasında otomatik yeniden deneme yoktur) ve hiçbiri 401'i yeniden göndererek yanıtlamaz. `revoke` hedefi sorguda taşıyan imzalı bir `DELETE` isteğidir. Alanlar göndermeden önce denetlenir (`Lunixi::WALLET_CUSTOMER_SESSION_RULES`); `otpChannel` gibi bilinmeyen bir alan `ConfigurationError` oluşturur.
+
+`wallet.portal(customer_key:, token_store:)` `/api/portal/v1/wallet/me/*` rotalarını (`Lunixi::WALLET_PORTAL_ROUTES`) `Authorization: Bearer <accessToken>` ve aynı anahtarın imzasıyla çağırır; tüccar token'ı gönderilmez. `end_user_ip:` (ya da `portal.with_end_user_ip(ip)`) son kullanıcının IP'sini her çağrıda `X-Lunixi-End-User-Ip` olarak gönderir. Cüzdan e-posta değişikliği `start_email_change` (cüzdan parolası, 16–64 karakterlik `[A-Za-z0-9_-]` anahtar) → `verify_current_email_change` (mevcut adrese giden kod) → `complete_email_change` (yeni adrese giden kod) sırasıyla yürür; `reauthRequired: true` yanıtı saklı oturumu siler (yeniden giriş gerekir). Jeton deposu `get`, `set`, `delete` ve birden fazla süreç paylaşıyorsa `with_lock(customer_key) { … }` uygular; kayıtları siz şifrelersiniz (`Lunixi::InMemoryWalletCustomerTokenStore` yalnız test ve tek süreç içindir). Erişim token'ı süresi dolmadan `refresh_skew_seconds` (varsayılan 30) önce ya da 401 `AUTH_CUSTOMER_SESSION_INVALID` sonrasında, müşteri başına tek seferde yenilenir; 409 `AUTH_REFRESH_IN_PROGRESS` aynı refresh token'ı yeniden göndermez, diğer sürecin kaydını bekler. Hatalar: `WalletCustomerSessionExpiredError` ve `WalletCustomerRefreshReusedError` (`session_ended?`: kayıt silinir, yeni oturum başlatın), `WalletCustomerSessionBindingError` (başka anahtarla imzalandı; kayıt korunur), `WalletCustomerSessionNotIssuedError` (503: yeniden başlatın), `WalletCustomerRevokeIncompleteError` (503: aynı revoke çağrısını yeniden gönderin).
 
 ## Banka hesapları, transferler ve döviz
 

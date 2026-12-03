@@ -96,6 +96,7 @@ The shared Lunixi form owns enabled payment methods and supports the methods con
 | Address dictionary | `reference.list_provinces`, `reference.list_districts(province_code)`, `reference.list_neighborhoods(district_code)` |
 | Capture/preauthorization | `payments.capture(id, idempotency_key:)` |
 | Full/partial refund | `payments.refund(id, idempotency_key:, reason: nil)` |
+| Refund to wallet | `payments.refund_to_wallet(id, { amount:, reason:, programId:, customerId: }, idempotency_key:)` (POST `/payments/{id}/refund-to-wallet`, signed, permission `payment:refund-to-wallet`; a captured LIVE payment to the buyer's wallet; `customerId` = STRONG match, else the order's phone = WEAK; no wallet user → card; marketplace / split refused; empty request = remaining amount, no body), `payments.refund_to_wallet_eligibility(id, { customerId:, programId: })` (POST `…/refund-to-wallet/eligibility`, signed, read-only, no key) → `eligible`, `matchedBy`, `matchStrength`, `maskedTarget`, `defaultDestination` (`CARD`), `reason` |
 | Void authorization | `payments.void(id, idempotency_key:)` |
 | Split payment (1–5 legs) | `payments.split(body, idempotency_key:)` |
 | Split status/list/refund | `payments.get_split(id)`, `payments.list_splits(**filters)`, `payments.refund_split(id, amount:, idempotency_key:, reason: nil)` |
@@ -111,7 +112,7 @@ The shared Lunixi form owns enabled payment methods and supports the methods con
 | Physical POS payments | `physical_pos.create_payment(request, idempotency_key:)`, `create_reversal(payment_id, request, idempotency_key:)`, `cancel_payment`, `get_payment`, `list_payments`, `list_transactions`, `get_transaction`, `list_ambiguous_payments` |
 | Physical POS reports and end-of-day | `physical_pos.get_sales_summary`, `get_tax_summary`, `list_settlements`, `start_settlement(device_id, idempotency_key: nil)`, `list_settlement_runs`, `get_settlement_run` |
 | Physical POS management | `physical_pos_management` stores, registers, terminals (bank and provider rows, device links), devices and identity keys, end-of-day policies, catalog and overview |
-| Wallet | `wallet.ping`, `wallet.end_users`, `wallets`, `deposits`, `corporate`, `fees`, `transfers`, `withdrawals`, `operations`, `topups`, `payments`, `qr`, `bulk_payouts` |
+| Wallet | `wallet.ping`, `wallet.end_users`, `wallets`, `deposits`, `corporate`, `fees`, `transfers`, `withdrawals`, `operations`, `topups`, `payments`, `qr`, `bulk_payouts`, `customer_sessions`, `wallet.portal` |
 | Bank accounts | `bank_connect.list_banks`, `list_connections`, `get_connection`, `list_accounts`, `get_account`, `request_sync`, `list_balances`, `list_transactions`, `get_transaction` |
 | Bank transfers and FX | `bank_connect.transfers.list_purposes`, `preview(request)`, `create(request, idempotency_key: nil)`, `list`, `get`; `bank_connect.transfer_recipients.list`, `iterate`, `create`, `update(recipient_id, changes)`, `delete`; `bank_connect.fx.list_rates`, `create_quote`, `create_order(request, idempotency_key: nil)`, `list_orders`, `get_order` |
 | POS accounts (bank records) | `bank_connect.pos_accounts.list_accounts`, `get_account`, `list_terminals`, `list_transactions`, `list_statement`, `get_day_summary(pos_account_id, business_date)`, `request_sync` (and the `iterate_*` forms) |
@@ -278,6 +279,24 @@ lunixi.wallet.transfers.complete_w2w(step['operationId'], { endUserId: end_user_
 ```
 
 Money moves in two steps: `initiate_*` reserves the limit, `complete_*` commits it with the same `integrityHash` and `nonce` (the SDK puts `operationId` in the body). Lists return `Lunixi::ListPage` (`items`, `next_cursor`, `has_more?`); `iterate` walks every page. `qr.image` returns the image bytes. `end_users.freeze_end_user(end_user_id, ...)` freezes an end user (named so that `Object#freeze` keeps its meaning).
+
+### Customer session and portal
+
+An end user created with `customerContact: { email: }` (requires `externalCustomerId` and `accountType: 'PERSONAL'`; the address is pinned for good) can open a merchant-vouched customer session. The key needs `wallet:customer-session:create`; a missing permission is 403 `auth.permission.forbidden`. The code goes to the pinned contact over the channel the platform picks: there is no channel parameter.
+
+```ruby
+target = { programId: program_id, externalCustomerId: customer.id, clientInstanceId: installation_id }
+started = lunixi.wallet.customer_sessions.start(target.merge(clientLabel: 'Mağaza: example.com', locale: 'tr'),
+                                                idempotency_key: login.key, end_user_ip: request.remote_ip)
+tokens = lunixi.wallet.customer_sessions.complete(target.merge(challengeId: started['challengeId'], code: params[:code]))
+portal = lunixi.wallet.portal(customer_key: "#{program_id}:#{customer.id}", token_store: MyEncryptedTokenStore.new)
+portal.save_session(tokens)
+portal.get_balances
+```
+
+`start` requires an `Idempotency-Key`; `resend` and `complete` send one only when you pass it; `refresh` and `revoke` take none. All five calls are sent once (no automatic retry after a 5xx or a network error) and none answers a 401 by sending again. `revoke(target.merge(reason: Lunixi::WalletCustomerSessionRevokeReason::USER_DELETED))` is a signed `DELETE` with the target in the query. Fields are checked before sending (`Lunixi::WALLET_CUSTOMER_SESSION_RULES`: uuids, `clientInstanceId`, `clientLabel`, `locale`, `code` 4–10 digits, `password` 1–256, `newPassword` 8–256, `refreshToken`, `reason`); an unknown field such as `otpChannel` raises `ConfigurationError`.
+
+`wallet.portal` calls `/api/portal/v1/wallet/me/*` (`/api/portal/v1/wallet/auth/email-change` too, `Lunixi::WALLET_PORTAL_ROUTES`; bodies are taken whole and checked against it: an unknown field, or a key on a route that takes none, raises `ConfigurationError`) with `Authorization: Bearer <accessToken>` and the signature of the same key; the merchant token is never sent. `end_user_ip:` (or `portal.with_end_user_ip(ip)`) sends the end user's IP as `X-Lunixi-End-User-Ip` on every call. The wallet e-mail change runs `start_email_change` (wallet password, a key of 16–64 `[A-Za-z0-9_-]`) → `verify_current_email_change` (code to the current address) → `complete_email_change` (code to the new address); its `reauthRequired: true` answer deletes the stored session (sign in again). The token store implements `get(customer_key)`, `set(customer_key, record)`, `delete(customer_key)` and, when several processes share it, `with_lock(customer_key) { … }`; encrypt the records yourself (`Lunixi::InMemoryWalletCustomerTokenStore` is for tests and single processes). The access token is refreshed `refresh_skew_seconds` (default 30) before it expires or after a 401 `AUTH_CUSTOMER_SESSION_INVALID`, one refresh at a time per customer; a 409 `AUTH_REFRESH_IN_PROGRESS` waits for the other process instead of sending the refresh token again. Errors: `WalletCustomerSessionExpiredError` and `WalletCustomerRefreshReusedError` (`session_ended?`: the record is deleted, start a new session), `WalletCustomerSessionBindingError` (signed with another key; the record is kept), `WalletCustomerSessionNotIssuedError` (503: start again), `WalletCustomerRevokeIncompleteError` (503: send the same revoke again). Codes are in `Lunixi::WalletCustomerSessionErrorCode`.
 
 ## Bank accounts, transfers and FX
 

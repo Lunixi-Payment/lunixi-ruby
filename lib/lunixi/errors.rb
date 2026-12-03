@@ -97,4 +97,53 @@ module Lunixi
       super(code: CODE, **)
     end
   end
+
+  # Wallet customer session (merchant-vouched, /api/v1/wallet/customer-sessions, and the portal calls made
+  # with its tokens). session_ended is true when the session can no longer be used and the customer has to
+  # start a new one (wallet.customer_sessions.start); through wallet.portal the stored tokens of
+  # customer_key are already deleted then.
+  class WalletCustomerSessionError < ApiError
+    attr_reader :session_ended, :customer_key
+
+    def initialize(session_ended: false, customer_key: nil, **)
+      @session_ended = session_ended == true
+      @customer_key = customer_key
+      super(**)
+    end
+
+    def session_ended?
+      @session_ended
+    end
+
+    # The same error naming customer_key (used when a session route error reaches a portal call).
+    def with_customer_key(customer_key)
+      self.class.new(status: status, code: code, request_id: request_id, retry_after: retry_after, details: details,
+                     message: message, session_ended: session_ended, customer_key: customer_key)
+    end
+  end
+
+  # 401 AUTH_SESSION_BINDING_MISMATCH (the request was signed by another key or tenant than the one that
+  # opened the session) or AUTH_SESSION_BINDING_REQUIRED. The session is not burned; the request was made
+  # with the wrong key.
+  class WalletCustomerSessionBindingError < WalletCustomerSessionError; end
+
+  # 401 AUTH_REFRESH_REUSED: a refresh token that was already rotated was sent again. The gateway has
+  # revoked the whole session; start a new one.
+  class WalletCustomerRefreshReusedError < WalletCustomerSessionError; end
+
+  # The session can no longer be used: expired, revoked, refresh token invalid, re-authentication
+  # required, or no session is stored for the customer (status 0). Start a new session.
+  class WalletCustomerSessionExpiredError < WalletCustomerSessionError; end
+
+  # 503 WALLET_CUSTOMER_SESSION_NOT_ISSUED: the code was accepted and consumed but no session was opened.
+  # Do not retry the completion; start a new session.
+  class WalletCustomerSessionNotIssuedError < ApiError
+    CODE = 'WALLET_CUSTOMER_SESSION_NOT_ISSUED'
+  end
+
+  # 503 WALLET_CUSTOMER_REVOKE_INCOMPLETE: the revocation was recorded but closing the access did not
+  # finish. Send the same revoke again (it is idempotent: an already revoked installation answers 200).
+  class WalletCustomerRevokeIncompleteError < ApiError
+    CODE = 'WALLET_CUSTOMER_REVOKE_INCOMPLETE'
+  end
 end

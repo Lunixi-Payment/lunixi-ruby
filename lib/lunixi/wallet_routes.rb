@@ -1,6 +1,6 @@
 # frozen_string_literal: true
 
-module Lunixi
+module Lunixi # rubocop:disable Metrics/ModuleLength -- one row per catalog route
   wallet_page = %w[limit cursor].freeze
   money_move = %w[endUserId sourceWalletAccountId amount currency].freeze
   iban_move = %w[endUserId sourceWalletAccountId beneficiaryName iban amount currency].freeze
@@ -21,9 +21,12 @@ module Lunixi
     'setCollectionAnchor' => route.call('PUT', '/programs/:programId/collection-anchor',
                                         idempotency_key: false, optional: %w[collectionEndUserId reason expectedVersion]),
 
+    # customerContact: { email } pins the code address of the customer session (requires externalCustomerId
+    # and accountType PERSONAL).
     'createEndUser' => route.call('POST', '/end-users',
                                   idempotency_key: true, required: %w[programId accountType phone],
-                                  optional: %w[externalCustomerId kycRef kycLevelCache displayName corporateAccountId defaultCurrency]),
+                                  optional: %w[externalCustomerId kycRef kycLevelCache displayName corporateAccountId defaultCurrency
+                                               customerContact]),
     'listEndUsers' => route.call('GET', '/end-users',
                                  idempotency_key: false, query: %w[programId accountType status corporateAccountId merchantCategoryState] + wallet_page),
     'getEndUserByExternalId' => route.call('GET', '/end-users/by-external/:externalCustomerId', idempotency_key: false, query: %w[programId]),
@@ -121,6 +124,28 @@ module Lunixi
     'approveBulkPayout' => route.call('POST', '/bulk-payouts/:batchId/approve', idempotency_key: false, required: %w[approve], optional: %w[reason]),
     'rejectBulkPayout' => route.call('POST', '/bulk-payouts/:batchId/reject', idempotency_key: false, optional: %w[reason]),
     'processBulkPayout' => route.call('POST', '/bulk-payouts/:batchId/process', idempotency_key: false),
-    'retryFailedBulkPayout' => route.call('POST', '/bulk-payouts/:batchId/retry-failed', idempotency_key: false)
+    'retryFailedBulkPayout' => route.call('POST', '/bulk-payouts/:batchId/retry-failed', idempotency_key: false),
+
+    # Merchant-vouched customer session (permission wallet:customer-session:create). No end-user id,
+    # identity id, tenant, channel or shop name in the body (400). password: required when the customer is
+    # ACTIVE (signing in again, or an enrollment answered LINKED_EXISTING); refused (400) while
+    # PENDING_ACTIVATION. newPassword: required on first activation (passwordSetupRequired).
+    'startCustomerSession' => route.call('POST', '/customer-sessions',
+                                         idempotency_key: true, required: %w[programId externalCustomerId clientInstanceId clientLabel locale],
+                                         optional: %w[password], rules: WALLET_CUSTOMER_SESSION_RULES),
+    'resendCustomerSession' => route.call('POST', '/customer-sessions/resend',
+                                          idempotency_key: false, idempotency_key_optional: true,
+                                          required: %w[programId externalCustomerId clientInstanceId challengeId], optional: %w[locale],
+                                          rules: WALLET_CUSTOMER_SESSION_RULES),
+    'completeCustomerSession' => route.call('POST', '/customer-sessions/complete',
+                                            idempotency_key: false, idempotency_key_optional: true,
+                                            required: %w[programId externalCustomerId clientInstanceId challengeId code],
+                                            optional: %w[newPassword locale], rules: WALLET_CUSTOMER_SESSION_RULES),
+    'refreshCustomerSession' => route.call('POST', '/customer-sessions/refresh',
+                                           idempotency_key: false, required: %w[refreshToken], rules: WALLET_CUSTOMER_SESSION_RULES),
+    'revokeCustomerSession' => route.call('DELETE', '/customer-sessions',
+                                          idempotency_key: false, query: %w[programId externalCustomerId clientInstanceId reason],
+                                          required_query: %w[programId externalCustomerId clientInstanceId],
+                                          rules: WALLET_CUSTOMER_SESSION_RULES)
   }.freeze
 end

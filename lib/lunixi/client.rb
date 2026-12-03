@@ -5,12 +5,14 @@ require 'time'
 
 module Lunixi
   # Thread-safe server-side gateway client. Responses retain the gateway envelope.
-  class Client # rubocop:disable Metrics/ClassLength -- one entry point for every product client
+  class Client # rubocop:disable Metrics/ClassLength -- one entry point for every product client and the one request pipeline
     AUTH_PATH = '/api/v1/auth/token'
     METHODS = %w[GET HEAD POST PUT PATCH DELETE].freeze
     ACCEPT_JSON = 'application/json'
     # The customer-portal link routes of subscriptions live under the panel API.
     PANEL_PORTAL_PATH = %r{\A/api/panel/v1/subscriptions/portal(?:/|\z)}
+    # A caller-supplied bearer token (the wallet customer session's access token).
+    BEARER_TOKEN = %r{\A[A-Za-z0-9_.:~+/=-]{1,8192}\z}
     attr_reader :payments, :fraud, :reference, :payment_links, :physical_pos, :physical_pos_management, :wallet, :bank_connect, :sanction,
                 :insurance, :subscriptions, :kyc, :identity, :marketplace
 
@@ -37,7 +39,7 @@ module Lunixi
       physical_pos_gateway = PhysicalPosGateway.new(self, max_retries: max_retries, backoff: ->(attempt) { pause(attempt, {}) })
       @physical_pos = PhysicalPos.new(physical_pos_gateway)
       @physical_pos_management = PhysicalPosManagement.new(physical_pos_gateway)
-      @wallet = Wallet.new(self)
+      @wallet = Wallet.new(self, clock: @clock, sleeper: @sleeper)
       @bank_connect = BankConnect.new(self, max_retries: max_retries, backoff: ->(attempt) { pause(attempt, {}) })
       # The transport also carries the bulk screening file part PUTs to storage, outside Client#request.
       @sanction = Sanction.new(self, storage_transport: @transport)
@@ -54,8 +56,13 @@ module Lunixi
     # max_retries: lowers the client's retry budget for this call (0 sends a single attempt).
     # actor_id is sent as X-Actor-Id: the person in your organization acting, on endpoints that record a
     # person's action (validated by the operation that needs it).
+    # bearer: sends that token as Authorization: Bearer instead of the merchant access token (the wallet
+    # customer session of the portal routes, which are signed as well); with bearer: a 401 is raised, never
+    # answered by minting a merchant token. reauth: false turns the 401 re-authentication off (routes where
+    # a 401 is a verdict on the request, not on the token). end_user_ip: is sent as X-Lunixi-End-User-Ip (a
+    # signal only; not signed).
     def request(method, path, body: nil, query: {}, idempotency_key: nil, signed: true, binary: false, accept: ACCEPT_JSON, # rubocop:disable Metrics/ParameterLists -- transport options are keyword arguments
-                max_retries: nil, actor_id: nil)
+                max_retries: nil, actor_id: nil, bearer: nil, reauth: true, end_user_ip: nil)
       method = method.to_s.upcase
       raise ConfigurationError, 'Unsupported HTTP method' unless METHODS.include?(method)
       raise ConfigurationError, 'GET and HEAD cannot have a body' if %w[GET HEAD].include?(method) && !body.nil?
@@ -72,9 +79,7 @@ module Lunixi
       bytes = body.nil? ? nil : JsonBody.dump(body)
       raise ConfigurationError, 'Request body exceeds the size limit' if bytes && bytes.bytesize > 1024 * 1024
 
-      raise ConfigurationError, 'Invalid X-Actor-Id' unless actor_id.nil? || actor_id.match?(/\A[A-Za-z0-9._@+-]{1,64}\z/)
-
-      perform_request(method, path, bytes, key, signed, binary, accept, retries, actor_id)
+      perform_request(method, path, bytes, key, signed, binary, accept, retries, request_extra(actor_id, bearer, reauth, end_user_ip))
     end
 
     # Validates caller-owned durable keys; a generated key on every retry is unsafe.
@@ -98,11 +103,18 @@ module Lunixi
     def request_idempotency_key(path, key)
       return PhysicalPosIdentifiers.idempotency_key!(key) if path.match?(PhysicalPosRequest::ROUTE)
       return RouteRequest.printable_idempotency_key!(key) if path.match?(RouteRequest::PRINTABLE_KEY_ROUTE)
-      return WalletInvoker.idempotency_key!(key) if path.match?(WalletInvoker::ROUTE)
+      return WalletInvoker.idempotency_key!(key) if path.match?(WalletInvoker::ROUTE) || path.match?(WalletPortal::ROUTE)
       return RouteTable.idempotency_key!(key) if path.match?(RouteTable::KEY_ROUTE)
       return Sanction.screening_key!(key) if path.match?(Sanction::SCREENING_ROUTE)
 
       self.class.idempotency_key!(key)
+    end
+
+    def request_extra(actor_id, bearer, reauth, end_user_ip)
+      raise ConfigurationError, 'Invalid X-Actor-Id' unless actor_id.nil? || actor_id.match?(/\A[A-Za-z0-9._@+-]{1,64}\z/)
+      raise ConfigurationError, 'Invalid bearer token' unless bearer.nil? || (bearer.is_a?(String) && bearer.match?(BEARER_TOKEN))
+
+      { actor_id: actor_id, bearer: bearer, reauth: reauth != false, end_user_ip: end_user_ip.nil? ? nil : WalletRules.end_user_ip!(end_user_ip) }
     end
 
     def retry_budget(max_retries)
@@ -112,14 +124,17 @@ module Lunixi
       max_retries
     end
 
-    def perform_request(method, path, bytes, key, signed, binary, accept, max_retries, actor_id = nil)
+    # extra: actor_id, bearer, reauth, end_user_ip (see #request).
+    def perform_request(method, path, bytes, key, signed, binary, accept, max_retries, extra = {})
       safe_to_retry = %w[GET HEAD].include?(method) || !key.nil?
+      bearer = extra[:bearer]
+      reauth = extra.fetch(:reauth, true) && bearer.nil?
       retries = 0
       reauthenticated = false
       loop do
-        token = access_token
-        response = transmit(method, path, bytes, key, token, signed, accept, actor_id)
-        if response.status == 401 && !reauthenticated && safe_to_retry
+        token = bearer || access_token
+        response = transmit(method, path, bytes, key, token, signed, accept, extra)
+        if response.status == 401 && !reauthenticated && safe_to_retry && reauth
           invalidate_token(token)
           reauthenticated = true
           next
@@ -154,8 +169,9 @@ module Lunixi
     end
 
     def safe_path(path, query)
-      unless path.is_a?(String) && (path.start_with?('/api/v1/') || path.match?(PANEL_PORTAL_PATH)) && path.match?(%r{\A/[a-zA-Z0-9_~./%-]+\z})
-        raise ConfigurationError, 'Only relative /api/v1/ gateway paths (and the subscription portal panel routes) are accepted'
+      unless path.is_a?(String) && (path.start_with?('/api/v1/') || path.match?(PANEL_PORTAL_PATH) || path.match?(WalletPortal::ROUTE)) &&
+             path.match?(%r{\A/[a-zA-Z0-9_~./%-]+\z})
+        raise ConfigurationError, 'Only relative /api/v1/ gateway paths (and the subscription and wallet portal routes) are accepted'
       end
 
       path.split('/').each do |segment|
@@ -194,12 +210,13 @@ module Lunixi
       headers
     end
 
-    def transmit(method, path, body, key, token, signed, accept = ACCEPT_JSON, actor_id = nil)
+    def transmit(method, path, body, key, token, signed, accept = ACCEPT_JSON, extra = {})
       headers = { 'Accept' => accept, 'User-Agent' => "lunixi-sdk-ruby/#{VERSION}" }
       headers['Authorization'] = "Bearer #{token}" if token
       headers['Content-Type'] = 'application/json' unless body.nil?
       headers['Idempotency-Key'] = key if key
-      headers['X-Actor-Id'] = actor_id if actor_id
+      headers['X-Actor-Id'] = extra[:actor_id] if extra[:actor_id]
+      headers['X-Lunixi-End-User-Ip'] = extra[:end_user_ip] if extra[:end_user_ip]
       headers.merge!(signed_headers(method, path, body)) if signed
       response = @transport.call(method: method, uri: URI.parse(@origin + path), headers: headers.freeze, body: body)
       unless response.is_a?(Response) && response.status.is_a?(Integer) && response.headers.is_a?(Hash) && response.body.is_a?(String)
