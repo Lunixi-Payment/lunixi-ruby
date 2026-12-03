@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.2.1 — 2026-12-03
+
+- Development dependencies: `websocket-driver` 0.9.2 (0.8.2 has a critical advisory, GHSA-pf93-24xc-xgxc). The gem itself is unchanged.
+
 ## 2.2.0 — 2026-12-03
 
 - Bank transfers: route preview `bank_connect.transfers.preview(accountId:, amountMinor:, receiverIban: | recipientId: | receiverAccountId:, currency: nil)` (`POST /api/v1/bank-connect/transfers/preview`) answers `rail`, `arrival`, `receiverBank`, `receiverIbanMasked`, `ownAccount`, `fastStatus` and `notes`; it stores nothing. `transfers.create` takes exactly one receiver — `receiverIban`, `recipientId` (a saved recipient) or `receiverAccountId` (your own account on the same connection: internal transfer) —, `receiverName` is required only with `receiverIban`, and `saveRecipient: { nickname: }` saves the receiver once the bank accepts the transfer; checked before sending. A transfer carries `plannedRail`, `railFallbackFrom`, `recipientId` and `receiverAccountId`. Saved recipients on `bank_connect.transfer_recipients` (`Lunixi::BankConnectTransferRecipients`): `list` / `iterate(q:, limit:, cursor:)`, `create(iban:, name:, nickname: nil)` (409 `bank_connect.transfer.recipient_exists`), `update(recipient_id, name:, nickname:)` (`nickname: ''` removes it), `delete(recipient_id)`. New values `BankTransferArrival`, `BankFastStatus`, `BankTransferPreviewNote`, `BANK_TRANSFER_RECEIVER_FIELDS`, `BANK_TRANSFER_RECIPIENT_NICKNAME_MAX`, `BANK_TRANSFER_RECIPIENT_SEARCH_MAX`; `BANK_TRANSFER_ROUTES` gains `previewTransfer`, `listTransferRecipients`, `createTransferRecipient`, `updateTransferRecipient`, `deleteTransferRecipient`.
