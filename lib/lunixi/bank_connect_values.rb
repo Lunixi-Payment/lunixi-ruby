@@ -59,14 +59,16 @@ module Lunixi
   end
 
   # What a bank or a connection offers. OUTGOING_TRANSFER and FX_EXCHANGE open bank_connect.transfers and
-  # bank_connect.fx.
+  # bank_connect.fx. POS_ACQUIRING: the bank's merchant (POS) records are read (bank_connect.pos_accounts);
+  # it cannot be turned off.
   module BankCapability
     ACCOUNT_LIST = 'ACCOUNT_LIST'
     BALANCE = 'BALANCE'
     TRANSACTIONS = 'TRANSACTIONS'
     OUTGOING_TRANSFER = 'OUTGOING_TRANSFER'
     FX_EXCHANGE = 'FX_EXCHANGE'
-    ALL = [ACCOUNT_LIST, BALANCE, TRANSACTIONS, OUTGOING_TRANSFER, FX_EXCHANGE].freeze
+    POS_ACQUIRING = 'POS_ACQUIRING'
+    ALL = [ACCOUNT_LIST, BALANCE, TRANSACTIONS, OUTGOING_TRANSFER, FX_EXCHANGE, POS_ACQUIRING].freeze
   end
 
   # QUEUED: the read starts now or is already waiting. SCHEDULED: it runs at scheduledAt.
@@ -110,6 +112,38 @@ module Lunixi
     ALL = [INTERNAL, INTRABANK, FAST, EFT, UNKNOWN].freeze
   end
 
+  # When a previewed transfer arrives: INSTANT (internal, same bank, FAST) or BANK_HOURS (EFT).
+  module BankTransferArrival
+    INSTANT = 'INSTANT'
+    BANK_HOURS = 'BANK_HOURS'
+    UNKNOWN = 'UNKNOWN'
+    ALL = [INSTANT, BANK_HOURS, UNKNOWN].freeze
+  end
+
+  # The receiving bank's FAST status in a route preview; UNKNOWN means EFT is used (safe default).
+  module BankFastStatus
+    ACTIVE = 'ACTIVE'
+    NOT_PARTICIPANT = 'NOT_PARTICIPANT'
+    OUT_OF_SERVICE = 'OUT_OF_SERVICE'
+    UNKNOWN = 'UNKNOWN'
+    ALL = [ACTIVE, NOT_PARTICIPANT, OUT_OF_SERVICE, UNKNOWN].freeze
+  end
+
+  # Machine codes in transfers.preview's notes; they explain why a route was chosen.
+  module BankTransferPreviewNote
+    OWN_ACCOUNT_INTERNAL = 'own_account_internal'
+    OWN_ACCOUNT_OTHER_CONNECTION = 'own_account_other_connection'
+    OWN_ACCOUNT_CURRENCY_MISMATCH = 'own_account_currency_mismatch'
+    FAST_LIMIT_EXCEEDED = 'fast_limit_exceeded'
+    FAST_RECEIVER_NOT_PARTICIPANT = 'fast_receiver_not_participant'
+    FAST_RECEIVER_OUT_OF_SERVICE = 'fast_receiver_out_of_service'
+    FAST_PARTICIPANTS_UNKNOWN = 'fast_participants_unknown'
+    FAST_SENDER_IDENTITY_MISSING = 'fast_sender_identity_missing'
+    EFT_LARGE_AMOUNT_DESCRIPTION_REQUIRED = 'eft_large_amount_description_required'
+    ALL = [OWN_ACCOUNT_INTERNAL, OWN_ACCOUNT_OTHER_CONNECTION, OWN_ACCOUNT_CURRENCY_MISMATCH, FAST_LIMIT_EXCEEDED, FAST_RECEIVER_NOT_PARTICIPANT,
+           FAST_RECEIVER_OUT_OF_SERVICE, FAST_PARTICIPANTS_UNKNOWN, FAST_SENDER_IDENTITY_MISSING, EFT_LARGE_AMOUNT_DESCRIPTION_REQUIRED].freeze
+  end
+
   module BankTransferInitiatedVia
     PANEL = 'PANEL'
     API = 'API'
@@ -143,6 +177,60 @@ module Lunixi
     ALL = [CREATED, COMPLETED, FAILED, RETURNED].freeze
   end
 
+  # Type of a POS transaction in the bank's records; the amount is positive, the direction comes from the
+  # type.
+  module BankPosTransactionType
+    SALE = 'SALE'
+    INSTALLMENT_SALE = 'INSTALLMENT_SALE'
+    REFUND = 'REFUND'
+    VOID = 'VOID'
+    PREAUTH_CLOSE = 'PREAUTH_CLOSE'
+    BONUS_SALE = 'BONUS_SALE'
+    OTHER = 'OTHER'
+    ALL = [SALE, INSTALLMENT_SALE, REFUND, VOID, PREAUTH_CLOSE, BONUS_SALE, OTHER].freeze
+  end
+
+  # CARD_PRESENT, ECOMMERCE, MOTO (mail/telephone order) or UNKNOWN.
+  module BankPosChannel
+    CARD_PRESENT = 'CARD_PRESENT'
+    ECOMMERCE = 'ECOMMERCE'
+    MOTO = 'MOTO'
+    UNKNOWN = 'UNKNOWN'
+    ALL = [CARD_PRESENT, ECOMMERCE, MOTO, UNKNOWN].freeze
+  end
+
+  # DAILY: intraday (provisional). END_OF_DAY: the bank's final record. FORWARD: forward value date list.
+  module BankPosTransactionSource
+    DAILY = 'DAILY'
+    END_OF_DAY = 'END_OF_DAY'
+    FORWARD = 'FORWARD'
+    ALL = [DAILY, END_OF_DAY, FORWARD].freeze
+  end
+
+  # POS account and terminal status. MISSING: not in the bank's latest list; the record is kept.
+  module BankPosRecordStatus
+    ACTIVE = 'ACTIVE'
+    MISSING = 'MISSING'
+    ALL = [ACTIVE, MISSING].freeze
+  end
+
+  # End-of-day read status of one POS account day.
+  module BankPosDayStatus
+    PENDING = 'PENDING'
+    COMPLETE = 'COMPLETE'
+    FAILED = 'FAILED'
+    ALL = [PENDING, COMPLETE, FAILED].freeze
+  end
+
+  # POS account webhook events (subscription bank_pos.*). DAY_CLOSED: a POS account's day closed, the
+  # bank's end of day was read for the first time (once per account and day, usually after 01:30 the next
+  # day). Read it with Lunixi::BankPosWebhook.parse; data holds BANK_POS_DAY_CLOSED_FIELDS.
+  module BankPosEvents
+    DAY_CLOSED = 'bank_pos.day_closed'
+    PATTERN = 'bank_pos.*'
+    ALL = [DAY_CLOSED].freeze
+  end
+
   # Query filters each read route accepts (the gateway rejects any other with 400).
   BANK_CONNECT_FILTERS = {
     'listBanks' => %w[limit cursor].freeze,
@@ -159,15 +247,31 @@ module Lunixi
   BANK_CONNECT_BOOKED_RANGE_MAX_DAYS = 92
   BANK_CONNECT_CURSOR_MAX_LENGTH = 2048
 
+  # Query fields each POS account list accepts (the gateway rejects any other with 400).
+  BANK_POS_FILTERS = {
+    'listPosAccounts' => %w[limit cursor connectionId].freeze,
+    'listPosTerminals' => %w[limit cursor].freeze,
+    'listPosTransactions' => %w[limit cursor terminalId from to type cardBrand minAmountMinor maxAmountMinor provisional].freeze,
+    'listPosStatement' => %w[limit cursor terminalId from to].freeze
+  }.freeze
+  # Widest from … to window of one POS transaction request, in days.
+  BANK_POS_TRANSACTION_RANGE_MAX_DAYS = 92
+  # Card brands the POS transaction filter takes (the gateway accepts 1–16 letters).
+  BANK_POS_CARD_BRAND_PATTERN = /\A[A-Za-z]{1,16}\z/
+
   # Transfer and exchange routes: method, path, body fields, query fields and the Idempotency-Key rule.
   # The same table as the Node SDK's BANK_TRANSFER_ROUTES (forbidNonWhitelisted: any other field is a
   # 400); the parity test compares it with the shared catalog. Every route is signed and needs
   # bank-connect:transfer plus a key with an IP allowlist.
   BANK_TRANSFER_ROUTES = {
     'listTransferPurposes' => RouteRequest.route('GET', '/api/v1/bank-connect/transfer-purposes', idempotency_key: false, query: %w[connectionId]),
+    'previewTransfer' => RouteRequest.route('POST', '/api/v1/bank-connect/transfers/preview',
+                                            idempotency_key: false, required: %w[accountId amountMinor],
+                                            optional: %w[receiverIban recipientId receiverAccountId currency]),
     'createTransfer' => RouteRequest.route('POST', '/api/v1/bank-connect/transfers',
-                                           idempotency_key: true, required: %w[accountId receiverIban receiverName amountMinor],
-                                           optional: %w[currency paymentPurpose description]),
+                                           idempotency_key: true, required: %w[accountId amountMinor],
+                                           optional: %w[receiverIban recipientId receiverAccountId receiverName currency paymentPurpose description
+                                                        saveRecipient]),
     'listTransfers' => RouteRequest.route('GET', '/api/v1/bank-connect/transfers',
                                           idempotency_key: false, query: %w[limit cursor accountId status createdFrom createdTo]),
     'getTransfer' => RouteRequest.route('GET', '/api/v1/bank-connect/transfers/:transferId', idempotency_key: false),
@@ -177,8 +281,21 @@ module Lunixi
                                           optional: %w[sourceAmountMinor targetAmountMinor]),
     'createFxOrder' => RouteRequest.route('POST', '/api/v1/bank-connect/fx/orders', idempotency_key: true, required: %w[quoteId], optional: %w[description]),
     'listFxOrders' => RouteRequest.route('GET', '/api/v1/bank-connect/fx/orders', idempotency_key: false, query: %w[limit cursor status]),
-    'getFxOrder' => RouteRequest.route('GET', '/api/v1/bank-connect/fx/orders/:orderId', idempotency_key: false)
+    'getFxOrder' => RouteRequest.route('GET', '/api/v1/bank-connect/fx/orders/:orderId', idempotency_key: false),
+    'listTransferRecipients' => RouteRequest.route('GET', '/api/v1/bank-connect/transfer-recipients', idempotency_key: false, query: %w[limit cursor q]),
+    'createTransferRecipient' => RouteRequest.route('POST', '/api/v1/bank-connect/transfer-recipients',
+                                                    idempotency_key: false, required: %w[iban name], optional: %w[nickname]),
+    'updateTransferRecipient' => RouteRequest.route('PATCH', '/api/v1/bank-connect/transfer-recipients/:recipientId',
+                                                    idempotency_key: false, required: [], optional: %w[name nickname]),
+    'deleteTransferRecipient' => RouteRequest.route('DELETE', '/api/v1/bank-connect/transfer-recipients/:recipientId', idempotency_key: false)
   }.freeze
+
+  # The receiver of a transfer or a preview: exactly one of these fields.
+  BANK_TRANSFER_RECEIVER_FIELDS = %w[receiverIban recipientId receiverAccountId].freeze
+  # Longest saved recipient nickname.
+  BANK_TRANSFER_RECIPIENT_NICKNAME_MAX = 64
+  # Longest q of transfer_recipients.list.
+  BANK_TRANSFER_RECIPIENT_SEARCH_MAX = 64
 
   # Idempotency-Key of create_transfer / create_order: 8–200 printable ASCII characters.
   BANK_TRANSFER_IDEMPOTENCY_KEY_PATTERN = RouteRequest::PRINTABLE_IDEMPOTENCY_KEY
@@ -201,5 +318,10 @@ module Lunixi
   BANK_TRANSFER_WEBHOOK_FIELDS = %w[
     transferId connectionId accountId bankEftCode bankName status rail amountMinor currency receiverIbanMasked receiverNameMasked
     paymentPurpose description failureCode idempotencyKey createdAt completedAt failedAt returnedAt
+  ].freeze
+  # data fields of the bank_pos.day_closed webhook (amounts are minor-unit strings, counts integers).
+  BANK_POS_DAY_CLOSED_FIELDS = %w[
+    acquiringAccountId connectionId bankEftCode bankName merchantNumber businessDate saleCount saleAmountMinor refundCount
+    refundAmountMinor netAmountMinor commissionAmountMinor currency
   ].freeze
 end

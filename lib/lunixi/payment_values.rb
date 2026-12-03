@@ -41,6 +41,26 @@ module Lunixi
     ALL = [OTP, REDIRECT, DISPLAY, APP_APPROVAL, INPUT].freeze
   end
 
+  # The envelope code of payments.void on a PROCESSING payment with an open request waiting for the buyer
+  # (Request to Pay approval, bank transfer instruction, QR): the request is cancelled through the shared
+  # cancellation. Follow the final result with payments.get or the webhook.
+  module PaymentPendingActionCode
+    # The request was closed, no money moved; the payment is FAILED.
+    CANCELLED = 'payment.pending_action.cancelled'
+    # The buyer paid during the cancellation; the payment is CAPTURED.
+    ALREADY_COMPLETED = 'payment.pending_action.already_completed'
+    # The provider does not withdraw the request now; it stays open (the buyer can reject it).
+    NOT_CANCELLABLE = 'payment.pending_action.not_cancellable'
+    # The result is being verified; the payment is NEEDS_RECONCILIATION.
+    CANCEL_UNCONFIRMED = 'payment.pending_action.cancel_unconfirmed'
+    # Nothing open to cancel.
+    NOT_OPEN = 'payment.pending_action.not_open'
+    # The request is being processed; try again in a few seconds.
+    BUSY = 'payment.pending_action.busy'
+
+    ALL = [CANCELLED, ALREADY_COMPLETED, NOT_CANCELLABLE, CANCEL_UNCONFIRMED, NOT_OPEN, BUSY].freeze
+  end
+
   # providerSelection of a method in payments.list_payment_methods.
   module ProviderSelection
     # Card: routing picks the provider; providerCode is not sent.
@@ -71,11 +91,11 @@ module Lunixi
   # Body fields of POST /payments/direct/payment.
   DIRECT_METHOD_PAYMENT_FIELDS = (%w[
     paymentMethod amount currency orderId paymentChannel paymentGroup callbackUrl locale description customerId
-    preauth buyer shippingAddress billingAddress basketItems card installment installmentQuoteToken force3D metadata
+    preauth buyer shippingAddress billingAddress basketItems card installment installmentQuoteToken force3D cardRewardSelection routing metadata
   ] + METHOD_BLOCK_FIELDS).freeze
 
   # Fields that belong to a card payment only (paymentMethod CARD).
-  CARD_ONLY_FIELDS = %w[card installment installmentQuoteToken force3D].freeze
+  CARD_ONLY_FIELDS = %w[card installment installmentQuoteToken force3D cardRewardSelection].freeze
 
   # Body fields of POST /payments/{paymentId}/actions/{actionId}/confirm a merchant server sends.
   # The hosted form's checkout token fields are never sent by this SDK.

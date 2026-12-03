@@ -190,4 +190,11 @@ class DirectMethodPaymentTest < Minitest::Test
     assert_nil resend[:body]
     assert resend[:headers].key?('X-Signature')
   end
+
+  def test_reward_reads_keep_string_amounts_and_use_existing_signed_transport
+    body = { 'orderId' => 'rewards', 'amount' => '10000', 'currency' => 'TRY' }
+    @sdk.payments.list_card_rewards(body)
+    @sdk.payments.query_card_rewards(body)
+    assert_raises(Lunixi::ConfigurationError) { @sdk.payments.list_card_rewards(body.merge('amount' => 10_000)) }
+  end
 end

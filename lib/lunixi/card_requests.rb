@@ -49,7 +49,7 @@ module Lunixi
       bin_or_pan!(data['binOrPan']) unless data['binOrPan'].nil?
       installment!(data['installment']) unless data['installment'].nil?
       data['enabledInstallments'] = EnabledInstallments.check!(data['enabledInstallments']) if data.key?('enabledInstallments')
-      data
+      RoutingPin.field!(data)
     end
 
     # Body of POST /api/v1/payments/cards: card, cardUserKey, an HTTPS callbackUrl, the buyer and the
@@ -113,6 +113,14 @@ module Lunixi
     # Limits the table to these counts (e.g. [1, 2, 3]); the rules of the intent's enabledInstallments.
     def with_enabled_installments(counts)
       @payload['enabledInstallments'] = EnabledInstallments.check!(counts)
+      self
+    end
+
+    # The same routing you will charge with: the table is computed for the pinned target (STRICT: only
+    # the installments it is authorized for) and the quote token is bound to the pin; another pin
+    # answers 422 installment.quote.pin_mismatch.
+    def with_routing(value)
+      @payload['routing'] = RoutingPin.pin!(value)
       self
     end
 

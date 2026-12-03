@@ -118,6 +118,10 @@ module Lunixi
     ALL = [PNG, JPEG, WEBP].freeze
   end
 
+  # Fields a create body may carry besides PAYMENT_LINK_SPEC_FIELDS: environment. An update does not
+  # take it. The routing pin of a link is checkout.routing (create and update).
+  PAYMENT_LINK_CREATE_ONLY_FIELDS = %w[environment].freeze
+
   # Every field of a payment-link definition in the gateway's spelling. Create and update bodies may
   # carry only these keys (plus environment on create); the gateway rejects any other key with 400.
   PAYMENT_LINK_SPEC_FIELDS = %w[

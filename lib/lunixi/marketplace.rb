@@ -41,6 +41,7 @@ module Lunixi
     def create_checkout_intent(request, sellers, multi_seller_policy: MarketplaceMultiSellerPolicy::ALL_OR_NOTHING, idempotency_key: nil)
       body = split_body(payload!(request, 'create_checkout_intent request'), sellers, multi_seller_policy)
       OrderDetails.check!(body, 'A marketplace payment intent', checkout_intent: true)
+      RoutingPin.field!(body)
       response = @routes.call('createCheckoutIntent', body: body, idempotency_key: idempotency_key)
       intent = RouteResponse.merge_root(response)
       return response if RouteResponse.text(intent['token']) || RouteResponse.text(intent['checkoutFormContent'])
@@ -59,6 +60,7 @@ module Lunixi
       body = payload!(payload, 'charge_marketplace_card payload')
       charge_amount!(body)
       OrderDetails.check!(body, 'A marketplace card charge')
+      RoutingPin.field!(body, payment_method: PaymentMethod::CARD)
       @routes.call(three_ds ? 'chargeMarketplaceCard3d' : 'chargeMarketplaceCard2d', body: body, idempotency_key: idempotency_key)
     end
 

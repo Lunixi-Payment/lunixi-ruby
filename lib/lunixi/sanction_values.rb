@@ -1,6 +1,6 @@
 # frozen_string_literal: true
 
-module Lunixi
+module Lunixi # rubocop:disable Metrics/ModuleLength -- one constant group per catalog value set
   # Sanctions screening values and routes (/api/v1/sanction, product SANCTION_SERVICE).
 
   # Risk domains a screening can be narrowed to (riskDomains). Omitted: every domain.
@@ -56,6 +56,240 @@ module Lunixi
     ALL = [EXACT, PROBABLE, POSSIBLE].freeze
   end
 
+  # Why a screening's coverage is not COMPLETE (coverageReasons). JURISDICTION_LISTS_UNAVAILABLE is
+  # informational: the country risk lists could not be read, so the country was not assessed; the name
+  # result and coverageStatus are unchanged.
+  module SanctionCoverageReason
+    NO_APPLICABLE_DOMAIN = 'NO_APPLICABLE_DOMAIN'
+    DOMAIN_NOT_PUBLISHED = 'DOMAIN_NOT_PUBLISHED'
+    DATASET_NOT_PUBLISHED = 'DATASET_NOT_PUBLISHED'
+    JURISDICTION_LISTS_UNAVAILABLE = 'JURISDICTION_LISTS_UNAVAILABLE'
+    ALL = [NO_APPLICABLE_DOMAIN, DOMAIN_NOT_PUBLISHED, DATASET_NOT_PUBLISHED, JURISDICTION_LISTS_UNAVAILABLE].freeze
+  end
+
+  # Country risk lists of name screening (jurisdictionRisk). The subject's countries (country,
+  # nationality, residenceCountry, registrationCountry) are compared with each list one by one.
+  # FATF_CALL_FOR_ACTION (effect REVIEW) turns an allow into a review; FATF_INCREASED_MONITORING and
+  # EU_HIGH_RISK_THIRD_COUNTRIES (EU Delegated Regulation 2016/1675) are information only (INFO). A
+  # country never blocks on its own.
+  module SanctionJurisdictionListCode
+    FATF_CALL_FOR_ACTION = 'FATF_CALL_FOR_ACTION'
+    FATF_INCREASED_MONITORING = 'FATF_INCREASED_MONITORING'
+    EU_HIGH_RISK_THIRD_COUNTRIES = 'EU_HIGH_RISK_THIRD_COUNTRIES'
+    ALL = [FATF_CALL_FOR_ACTION, FATF_INCREASED_MONITORING, EU_HIGH_RISK_THIRD_COUNTRIES].freeze
+  end
+
+  # Effect of a country risk match; jurisdictionRisk.effect is the strongest, NONE without a match.
+  module SanctionJurisdictionRiskEffect
+    REVIEW = 'REVIEW'
+    INFO = 'INFO'
+    NONE = 'NONE'
+    ALL = [REVIEW, INFO, NONE].freeze
+  end
+
+  # ASSESSED: a country was compared; NO_COUNTRY: none was given; UNAVAILABLE: the lists were not read.
+  module SanctionJurisdictionRiskStatus
+    ASSESSED = 'ASSESSED'
+    NO_COUNTRY = 'NO_COUNTRY'
+    UNAVAILABLE = 'UNAVAILABLE'
+    ALL = [ASSESSED, NO_COUNTRY, UNAVAILABLE].freeze
+  end
+
+  # Why a website hit matched: the listed host itself (EXACT_HOST, score 100) or a subdomain of it
+  # (PARENT_DOMAIN, score 80).
+  module SanctionWebsiteMatchType
+    EXACT_HOST = 'EXACT_HOST'
+    PARENT_DOMAIN = 'PARENT_DOMAIN'
+    ALL = [EXACT_HOST, PARENT_DOMAIN].freeze
+  end
+
+  # Bulk screening job states: DRAFT … COMPLETED, or FAILED (failureCode), CANCELLED, ERASED.
+  module SanctionBatchStatus
+    DRAFT = 'DRAFT'
+    UPLOADED = 'UPLOADED'
+    VALIDATING = 'VALIDATING'
+    VALIDATED = 'VALIDATED'
+    QUEUED = 'QUEUED'
+    RUNNING = 'RUNNING'
+    REPORTING = 'REPORTING'
+    COMPLETED = 'COMPLETED'
+    FAILED = 'FAILED'
+    CANCELLED = 'CANCELLED'
+    ERASED = 'ERASED'
+    ALL = [
+      DRAFT,
+      UPLOADED,
+      VALIDATING,
+      VALIDATED,
+      QUEUED,
+      RUNNING,
+      REPORTING,
+      COMPLETED,
+      FAILED,
+      CANCELLED,
+      ERASED
+    ].freeze
+  end
+
+  # Decision of a bulk screening row or hit.
+  module SanctionBatchDecision
+    BLOCK = 'block'
+    REVIEW = 'review'
+    ALLOW = 'allow'
+    ALL = [BLOCK, REVIEW, ALLOW].freeze
+  end
+
+  # Row status in the bulk screening results.
+  module SanctionBatchRowStatus
+    SCREENED = 'SCREENED'
+    INVALID = 'INVALID'
+    ERROR = 'ERROR'
+    ALL = [SCREENED, INVALID, ERROR].freeze
+  end
+
+  # Result tier: a hit on a headline group, or on any other list in scope.
+  module SanctionBatchTier
+    HEADLINE = 'HEADLINE'
+    OTHER = 'OTHER'
+    ALL = [HEADLINE, OTHER].freeze
+  end
+
+  # Report formats; PDF takes the language from lang, then Accept-Language, then Turkish.
+  module SanctionBatchReportFormat
+    PDF = 'pdf'
+    PDF_TR = 'pdf_tr'
+    PDF_EN = 'pdf_en'
+    XLSX = 'xlsx'
+    CSV = 'csv'
+    ALL = [PDF, PDF_TR, PDF_EN, XLSX, CSV].freeze
+  end
+
+  # Fields a file column can be mapped to; also identifier:<type> (at most four).
+  module SanctionBatchMappingField
+    NAME = 'name'
+    SUBJECT_TYPE = 'subjectType'
+    DATE_OF_BIRTH = 'dateOfBirth'
+    COUNTRY = 'country'
+    TCKN = 'tckn'
+    VKN = 'vkn'
+    PASSPORT = 'passport'
+    CUSTOMER_REFERENCE = 'customerReference'
+    # Country risk only (ISO code or country name, resolved to the ISO code).
+    NATIONALITY = 'nationality'
+    RESIDENCE_COUNTRY = 'residenceCountry'
+    REGISTRATION_COUNTRY = 'registrationCountry'
+    ALL = [
+      NAME, SUBJECT_TYPE, DATE_OF_BIRTH, COUNTRY, TCKN, VKN, PASSPORT, CUSTOMER_REFERENCE,
+      NATIONALITY, RESIDENCE_COUNTRY, REGISTRATION_COUNTRY
+    ].freeze
+  end
+
+  # Why a decision was reached for a bulk screening row or hit.
+  module SanctionBatchReasonCode
+    BLOCK_IDENTIFIER_MATCH = 'BLOCK_IDENTIFIER_MATCH'
+    BLOCK_EXACT_NAME_DOB = 'BLOCK_EXACT_NAME_DOB'
+    REVIEW_EXACT_NAME_UNCONFIRMED = 'REVIEW_EXACT_NAME_UNCONFIRMED'
+    REVIEW_SIMILARITY = 'REVIEW_SIMILARITY'
+    # The subject's country is on the FATF call-for-action list.
+    REVIEW_HIGH_RISK_JURISDICTION = 'REVIEW_HIGH_RISK_JURISDICTION'
+    ALLOW_BELOW_THRESHOLD = 'ALLOW_BELOW_THRESHOLD'
+    ALL = [
+      BLOCK_IDENTIFIER_MATCH,
+      BLOCK_EXACT_NAME_DOB,
+      REVIEW_EXACT_NAME_UNCONFIRMED,
+      REVIEW_SIMILARITY,
+      REVIEW_HIGH_RISK_JURISDICTION,
+      ALLOW_BELOW_THRESHOLD
+    ].freeze
+  end
+
+  # Why a bulk screening job ended FAILED (failureCode).
+  module SanctionBatchFailureCode
+    INPUT_UNREADABLE = 'INPUT_UNREADABLE'
+    INPUT_LIMIT_EXCEEDED = 'INPUT_LIMIT_EXCEEDED'
+    NO_VALID_ROWS = 'NO_VALID_ROWS'
+    LIST_STALE = 'LIST_STALE'
+    PIN_LOST = 'PIN_LOST'
+    COVERAGE_PARTIAL = 'COVERAGE_PARTIAL'
+    COVERAGE_DEGRADED_RATE = 'COVERAGE_DEGRADED_RATE'
+    ERROR_RATE_EXCEEDED = 'ERROR_RATE_EXCEEDED'
+    INVARIANT_BROKEN = 'INVARIANT_BROKEN'
+    REPORT_LEAK_BLOCKED = 'REPORT_LEAK_BLOCKED'
+    INTERNAL = 'INTERNAL'
+    ALL = [
+      INPUT_UNREADABLE,
+      INPUT_LIMIT_EXCEEDED,
+      NO_VALID_ROWS,
+      LIST_STALE,
+      PIN_LOST,
+      COVERAGE_PARTIAL,
+      COVERAGE_DEGRADED_RATE,
+      ERROR_RATE_EXCEEDED,
+      INVARIANT_BROKEN,
+      REPORT_LEAK_BLOCKED,
+      INTERNAL
+    ].freeze
+  end
+
+  # Why a bulk screening row was not screened (invalidReason).
+  module SanctionBatchInvalidReason
+    NAME_EMPTY = 'NAME_EMPTY'
+    NAME_TOO_LONG = 'NAME_TOO_LONG'
+    SUBJECT_TYPE_INVALID = 'SUBJECT_TYPE_INVALID'
+    DOB_INVALID = 'DOB_INVALID'
+    COUNTRY_INVALID = 'COUNTRY_INVALID'
+    TCKN_INVALID = 'TCKN_INVALID'
+    VKN_INVALID = 'VKN_INVALID'
+    IDENTIFIER_TOO_SHORT = 'IDENTIFIER_TOO_SHORT'
+    IDENTIFIER_TYPE_INVALID = 'IDENTIFIER_TYPE_INVALID'
+    TOO_MANY_IDENTIFIERS = 'TOO_MANY_IDENTIFIERS'
+    CUSTOMER_REFERENCE_TOO_LONG = 'CUSTOMER_REFERENCE_TOO_LONG'
+    ROW_UNREADABLE = 'ROW_UNREADABLE'
+    ALL = [
+      NAME_EMPTY,
+      NAME_TOO_LONG,
+      SUBJECT_TYPE_INVALID,
+      DOB_INVALID,
+      COUNTRY_INVALID,
+      TCKN_INVALID,
+      VKN_INVALID,
+      IDENTIFIER_TOO_SHORT,
+      IDENTIFIER_TYPE_INVALID,
+      TOO_MANY_IDENTIFIERS,
+      CUSTOMER_REFERENCE_TOO_LONG,
+      ROW_UNREADABLE
+    ].freeze
+  end
+
+  # How a bulk screening estimate was priced.
+  module SanctionBatchPricingSource
+    PLAN_UNIT_FEE = 'PLAN_UNIT_FEE'
+    UNPRICED = 'UNPRICED'
+    UNLIMITED = 'UNLIMITED'
+    NO_ACCESS = 'NO_ACCESS'
+    ALL = [PLAN_UNIT_FEE, UNPRICED, UNLIMITED, NO_ACCESS].freeze
+  end
+
+  # Sanction webhook event types. The bulk screening events carry batchId; their event id is <type>:<batchId>.
+  module SanctionEvents
+    MATCH_DETECTED = 'screening.match.detected'
+    FALSE_POSITIVE_CLEARED = 'screening.false_positive.cleared'
+    MONITORING_ALERT_CREATED = 'ongoing_monitoring.alert.created'
+    MONITORING_CLEAR = 'ongoing_monitoring.clear'
+    BATCH_SCREENING_COMPLETED = 'sanction.batch_screening.completed'
+    BATCH_SCREENING_FAILED = 'sanction.batch_screening.failed'
+    BATCH_SCREENING_ERASED = 'sanction.batch_screening.erased'
+    # A monitored subject's country was added to the FATF call-for-action list (monitoredEntityId,
+    # externalCustomerId, subjectName, fields, country, listCode, listName, listDate, listVersionId,
+    # screeningRequestId, detectedAt, caseId, severity).
+    MONITORING_JURISDICTION_RISK_FOUND = 'sanction.monitoring.jurisdiction_risk_found'
+    ALL = [
+      MATCH_DETECTED, FALSE_POSITIVE_CLEARED, MONITORING_ALERT_CREATED, MONITORING_CLEAR,
+      BATCH_SCREENING_COMPLETED, BATCH_SCREENING_FAILED, BATCH_SCREENING_ERASED,
+      MONITORING_JURISDICTION_RISK_FOUND
+    ].freeze
+  end
+
   sanction_page = %w[limit cursor].freeze
 
   # Every sanction route an API key can reach: method, path, whether it is a screening (the answer must
@@ -66,9 +300,12 @@ module Lunixi
   SANCTION_ROUTES = {
     'screenName' => RouteRequest.route('POST', '/api/v1/sanction/screening/name',
                                        screening: true, required: %w[name],
-                                       optional: %w[subjectType country dateOfBirth identifiers riskDomains mode threshold customerReference]),
+                                       optional: %w[subjectType country dateOfBirth identifiers riskDomains mode threshold customerReference
+                                                    nationality residenceCountry registrationCountry]),
     'screenWallet' => RouteRequest.route('POST', '/api/v1/sanction/screening/wallet',
                                          screening: true, required: %w[walletAddress], optional: %w[chain mode customerReference]),
+    'screenWebsite' => RouteRequest.route('POST', '/api/v1/sanction/screening/website',
+                                          screening: true, required: %w[website], optional: %w[customerReference]),
     'screenAccount' => RouteRequest.route('POST', '/api/v1/sanction/screening/account',
                                           screening: true, required: %w[accountValue accountScheme],
                                           optional: %w[providerCode productChannel customerReference]),
@@ -108,7 +345,43 @@ module Lunixi
     'getOwnershipAggregation' => RouteRequest.route('GET', '/api/v1/sanction/intelligence/ownership-aggregation/:entityId',
                                                     screening: false, query: %w[depth entityIds]),
 
-    'listBlacklistEntries' => RouteRequest.route('GET', '/api/v1/sanction/blacklist', screening: false, query: sanction_page)
+    'listBlacklistEntries' => RouteRequest.route('GET', '/api/v1/sanction/blacklist', screening: false, query: sanction_page),
+    # Bulk screening: writes need sanction:batch_screen and X-Actor-Id (actorId), reads sanction:batch_view.
+    'listCatalog' => RouteRequest.route('GET', '/api/v1/sanction/lists',
+                                        screening: false, query: %w[riskDomain]),
+    'createBatch' => RouteRequest.route('POST', '/api/v1/sanction/batches',
+                                        screening: false, actor_id: true, idempotency_key: true, required: %w[name],
+                                        optional: %w[retentionDays defaultSubjectType listScope headlineGroups]),
+    'createBatchUploadSession' => RouteRequest.route('POST', '/api/v1/sanction/batches/:batchId/upload-session',
+                                                     screening: false, actor_id: true, required: %w[fileName contentType bytes sha256], optional: []),
+    'completeBatchUpload' => RouteRequest.route('POST', '/api/v1/sanction/batches/:batchId/upload-complete',
+                                                screening: false, actor_id: true, required: %w[uploadId parts], optional: []),
+    'appendBatchRows' => RouteRequest.route('POST', '/api/v1/sanction/batches/:batchId/rows',
+                                            screening: false, actor_id: true, required: %w[chunkNo rows], optional: []),
+    'setBatchColumnMapping' => RouteRequest.route('POST', '/api/v1/sanction/batches/:batchId/column-mapping',
+                                                  screening: false, actor_id: true, required: %w[mapping], optional: %w[defaultSubjectType]),
+    'getBatchValidation' => RouteRequest.route('GET', '/api/v1/sanction/batches/:batchId/validation',
+                                               screening: false),
+    'getBatchEstimate' => RouteRequest.route('GET', '/api/v1/sanction/batches/:batchId/estimate',
+                                             screening: false),
+    'submitBatch' => RouteRequest.route('POST', '/api/v1/sanction/batches/:batchId/submit',
+                                        screening: false, actor_id: true, required: %w[confirmEstimate estimateAmountMinor], optional: []),
+    'cancelBatch' => RouteRequest.route('POST', '/api/v1/sanction/batches/:batchId/cancel',
+                                        screening: false, actor_id: true, required: [], optional: %w[reason]),
+    'listBatches' => RouteRequest.route('GET', '/api/v1/sanction/batches',
+                                        screening: false, query: %w[limit cursor status]),
+    'getBatch' => RouteRequest.route('GET', '/api/v1/sanction/batches/:batchId',
+                                     screening: false),
+    'listBatchResults' => RouteRequest.route('GET', '/api/v1/sanction/batches/:batchId/results',
+                                             screening: false, query: %w[limit cursor decision tier group listId basis customerReference status]),
+    'getBatchResultRow' => RouteRequest.route('GET', '/api/v1/sanction/batches/:batchId/results/:rowNo',
+                                              screening: false),
+    'getBatchReportUrl' => RouteRequest.route('GET', '/api/v1/sanction/batches/:batchId/reports/:format',
+                                              screening: false, query: %w[lang]),
+    'eraseBatch' => RouteRequest.route('DELETE', '/api/v1/sanction/batches/:batchId',
+                                       screening: false, actor_id: true, required: [], optional: %w[reason]),
+    'getBatchErasureCertificate' => RouteRequest.route('GET', '/api/v1/sanction/batches/:batchId/erasure-certificate',
+                                                       screening: false)
   }.freeze
 
   # Fields of the nested lists, checked element by element ("route.field").
@@ -117,7 +390,14 @@ module Lunixi
     'screenTransaction.parties' => {
       'required' => %w[name].freeze, 'optional' => %w[role subjectType countryCode customerId dateOfBirth nationalId].freeze
     }.freeze,
-    'screenTransaction.accounts' => { 'required' => %w[accountType value].freeze, 'optional' => %w[role providerCode chain].freeze }.freeze
+    'screenTransaction.accounts' => { 'required' => %w[accountType value].freeze, 'optional' => %w[role providerCode chain].freeze }.freeze,
+    'createBatch.headlineGroups' => { 'required' => %w[id listIds].freeze, 'optional' => %w[labelTr labelEn].freeze }.freeze,
+    'completeBatchUpload.parts' => { 'required' => %w[partNo etag].freeze, 'optional' => [].freeze }.freeze,
+    'appendBatchRows.rows' => {
+      'required' => %w[name].freeze,
+      'optional' => %w[subjectType dateOfBirth country identifiers customerReference
+                       nationality residenceCountry registrationCountry].freeze
+    }.freeze
   }.freeze
 
   # Value sets checked before sending ("route.field"); the sanction service refuses anything else with 400.
@@ -127,6 +407,10 @@ module Lunixi
     'screenName.subjectType' => SanctionSubjectType::ALL,
     'screenWallet.mode' => SanctionWalletScreenMode::ALL,
     'registerMonitoring.subjectType' => SanctionSubjectType::ALL,
-    'registerMonitoring.riskDomainScope' => SanctionRiskDomain::ALL
+    'registerMonitoring.riskDomainScope' => SanctionRiskDomain::ALL,
+    'createBatch.defaultSubjectType' => SanctionSubjectType::ALL,
+    # A row's subject type; the gateway checks it (listed for the catalog).
+    'appendBatchRows.rows.subjectType' => SanctionSubjectType::ALL,
+    'setBatchColumnMapping.defaultSubjectType' => SanctionSubjectType::ALL
   }.freeze
 end

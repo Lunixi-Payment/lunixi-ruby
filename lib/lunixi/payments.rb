@@ -9,10 +9,12 @@ module Lunixi
     PDF_ACCEPT = 'application/pdf, application/json'
     OMITTED_AMOUNT = Object.new.freeze
     private_constant :OMITTED_AMOUNT
-    attr_reader :client
+    attr_reader :client, :connections
 
     def initialize(client)
       @client = client
+      # Your provider connections, the targets of routing.credentialId (connections.list).
+      @connections = PaymentConnections.new(client)
     end
 
     # Create hosted/embedded checkout using integer minor units and a durable attempt key.
@@ -28,6 +30,9 @@ module Lunixi
     # form takes it from the buyer's browser), +billingAddress+ and +basketItems+ (at least one; the
     # prices add up to +amount+); +shippingAddress+ when an item is PHYSICAL. A missing field raises
     # ConfigurationError naming its path before sending.
+    #
+    # Optional +routing+ ({ providerCode:, credentialId:, mode: }, RoutingPinMode) pins the payment to a
+    # provider and/or one of your connections; it is written to the intent and the browser never sees it.
     #
     # @param body [Hash] gateway body: +amount+ (canonical minor-unit string), +currency+, +orderId+,
     #   the order details and optional fields such as +callbackUrl+ and +enabledInstallments+
@@ -124,9 +129,24 @@ module Lunixi
 
     # Start a payment with any method from the merchant server (POST /payments/direct/payment). Build
     # the body with DirectMethodPaymentRequest or pass a raw Hash; both are checked before sending,
-    # the order details (OrderDetails) included.
+    # the order details (OrderDetails) included. routing (DirectMethodPaymentRequest#with_routing) pins
+    # the payment to a provider or one of your connections: STRICT answers 422
+    # payment.routing.pin_not_eligible when the target cannot take it, PREFER falls back to normal
+    # routing; a pinned payment's response carries data.routing (RoutingPin.result).
     # When the buyer must act, data.action says how (PaymentActionType); a BANK_TRANSFER payment
     # answers with a DISPLAY action read by BankTransferInstruction.from_response.
+    # List reward programmes without creating a payment.
+    def list_card_rewards(body)
+      Money.minor(body.fetch('amount'))
+      client.request('POST', "#{BASE}/direct/rewards/options", body: body)
+    end
+
+    # Query an expiring selection bound to this card and order.
+    def query_card_rewards(body)
+      Money.minor(body.fetch('amount'))
+      client.request('POST', "#{BASE}/direct/rewards/query", body: body)
+    end
+
     def direct_method_payment(body_or_request, idempotency_key: nil)
       body = body_or_request.is_a?(DirectMethodPaymentRequest) ? body_or_request.to_h : DirectMethodPaymentRequest.payload!(body_or_request)
       OrderDetails.check!(body, 'A direct method payment')
@@ -194,12 +214,15 @@ module Lunixi
       client.request('POST', "#{BASE}/#{payment_id}/refund", body: body, idempotency_key: Client.idempotency_key!(idempotency_key))
     end
 
-    # Void an authorization without inventing a settlement success result.
+    # Void an authorization without inventing a settlement success result. On a PROCESSING payment with an
+    # open request waiting for the buyer (Request to Pay, bank transfer instruction, QR) the same call
+    # cancels the request; the answer's code is a PaymentPendingActionCode value.
     def void(payment_id, idempotency_key:)
       client.request('POST', "#{BASE}/#{identifier!(payment_id)}/void", idempotency_key: Client.idempotency_key!(idempotency_key))
     end
 
-    # Start a 1–5 leg split payment; running statuses are returned, never marked paid. The body
+    # Start a 1–5 leg split payment; running statuses are returned, never marked paid. legs[].routing
+    # pins one leg (a non-card leg's providerCode must equal it). The body
     # (SPLIT_PAYMENT_FIELDS) carries the order details: buyer, billingAddress, basketItems and
     # shippingAddress for a PHYSICAL item; a missing field raises ConfigurationError before sending.
     def split(body, idempotency_key:)
@@ -297,7 +320,7 @@ module Lunixi
 
       validate_basket!(data['basketItems'], data['amount']) if data.key?('basketItems')
       data['enabledInstallments'] = EnabledInstallments.check!(data['enabledInstallments']) if data.key?('enabledInstallments')
-      data
+      RoutingPin.field!(data)
     end
 
     def sellers!(sellers, amount)

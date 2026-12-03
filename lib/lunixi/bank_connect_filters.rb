@@ -1,8 +1,9 @@
 # frozen_string_literal: true
 
 module Lunixi
-  # Local checks of the bank-connect read filters (BANK_CONNECT_FILTERS) and of the transfer and FX list
-  # filters (BANK_TRANSFER_ROUTES query lists). Not a public API.
+  # Local checks of the bank-connect read filters (BANK_CONNECT_FILTERS) and of the transfer, recipient and
+  # FX list filters (BANK_TRANSFER_ROUTES query lists). Not a public API; the POS account filters are in
+  # BankPosFilters.
   module BankConnectFilters
     DAY_SECONDS = 24 * 60 * 60
     AMOUNT_FILTERS = %w[minAmountMinor maxAmountMinor].freeze
@@ -21,7 +22,7 @@ module Lunixi
       query
     end
 
-    # The query of listTransfers / listFxOrders.
+    # The query of listTransfers / listFxOrders / listTransferRecipients.
     def transfer_query!(filters, route)
       given = RouteRequest.wire_keys!(filters || {}, BANK_TRANSFER_ROUTES.fetch(route)['query'], 'bank-connect transfer', 'filter')
       given.each_with_object({}) do |(key, value), out|
@@ -48,8 +49,17 @@ module Lunixi
       when 'limit', 'cursor' then page_value(key, value)
       when 'status' then list_of(key, value, route == 'listFxOrders' ? BankFxOrderStatus::ALL : BankTransferStatus::ALL)
       when 'accountId' then RouteValue.text!(value, key)
+      when 'q' then search(value)
       else RouteValue.iso_time!(value, key)
       end
+    end
+
+    def search(value)
+      unless value.is_a?(String) && !value.strip.empty? && value.strip.length <= BANK_TRANSFER_RECIPIENT_SEARCH_MAX
+        raise ConfigurationError, "'q' must be 1-#{BANK_TRANSFER_RECIPIENT_SEARCH_MAX} characters."
+      end
+
+      value.strip
     end
 
     def page_value(key, value)

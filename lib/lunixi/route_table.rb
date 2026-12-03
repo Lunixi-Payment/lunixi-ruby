@@ -47,13 +47,14 @@ module Lunixi
     end
 
     # The raw answer of one route. params: path segments by wire name; query: filters; body: the request
-    # Hash (wire names, snake_case works too).
-    def call(name, params: {}, query: nil, body: nil, idempotency_key: nil)
+    # Hash (wire names, snake_case works too). A nil body field is left out, except the wire names in
+    # null_fields: those are sent as an explicit JSON null (a required one is then present).
+    def call(name, params: {}, query: nil, body: nil, idempotency_key: nil, null_fields: [])
       route = @routes.fetch(name) { raise ArgumentError, "Unknown route #{name}." }
       path = RouteRequest.path!(route['path'], params)
       key = key!(name, route['idempotencyKey'] || 'none', idempotency_key)
       filters = query.nil? ? {} : filters!(name, route, query)
-      payload = body!(name, route, body)
+      payload = body!(name, route, body, null_fields)
       money = path.match?(MONEY_ROUTE)
       if money
         WireMoney.validate_wire(payload)
@@ -112,9 +113,13 @@ module Lunixi
       end
     end
 
-    def body!(name, route, body)
+    def body!(name, route, body, null_fields = []) # rubocop:disable Metrics/CyclomaticComplexity,Metrics/PerceivedComplexity -- mirrors the catalog body rules
       if route.key?('required') || route.key?('optional')
-        plain = RouteRequest.fields!(body || {}, route['required'] || [], route['optional'] || [], name)
+        explicit_null = null_fields.select { |field| body.is_a?(Hash) && body.key?(field) && body[field].nil? }
+        # An explicit null is validated by the caller and re-added below; keep it out of the field check.
+        checked = explicit_null.empty? ? (body || {}) : body.except(*explicit_null)
+        plain = RouteRequest.fields!(checked, (route['required'] || []) - explicit_null, route['optional'] || [], name)
+        explicit_null.each { |field| plain[field] = nil }
       elsif route['free']
         plain = RouteRequest.wire_hash!(body.nil? && route['optionalBody'] ? {} : body, "#{name} body")
       else

@@ -1,6 +1,6 @@
 # frozen_string_literal: true
 
-module Lunixi
+module Lunixi # rubocop:disable Metrics/ModuleLength -- one constant group per catalog value set
   # Subscription values and routes (/api/v1/subscriptions, and the portal-link routes under
   # /api/panel/v1/subscriptions/portal). The same codes as the Node and PHP SDKs.
 
@@ -106,8 +106,16 @@ module Lunixi
     PENDING_CHANGE_APPLIED = 'subscription.pending_change_applied'
     PAYMENT_CARD_SWAPPED = 'subscription.payment_card_swapped'
     PAYMENT_METHOD_LOST = 'subscription.payment_method_lost'
+    # A charge stopped because of the subscription's routing pin (a STRICT target cannot take it); data:
+    # SUBSCRIPTION_ROUTING_PIN_BLOCKED_FIELDS. The subscription waits in PAST_DUE (not canceled, not
+    # UNPAID) and the invoice is not retried automatically: change the pin with update_routing (the open
+    # invoice is charged again in the next retry round) or, once the connection is fixed, retry the
+    # invoice. Sent once per block.
+    ROUTING_PIN_BLOCKED = 'subscription.routing_pin_blocked'
     INVOICE_CREATED = 'invoice.created'
     INVOICE_PAID = 'invoice.paid'
+    # data.retryable false (with nextRetryAt nil): the charge stopped because of the routing pin and is
+    # not retried automatically.
     INVOICE_PAYMENT_FAILED = 'invoice.payment_failed'
     INVOICE_VOIDED = 'invoice.voided'
     CARD_ADDED = 'card.added'
@@ -117,7 +125,8 @@ module Lunixi
     CARD_EXPIRING_SOON = 'card.expiring_soon'
     CARD_EXPIRED = 'card.expired'
     ALL = [CREATED, ACTIVATED, TRIAL_WILL_END, PAUSED, RESUMED, CANCEL_SCHEDULED, CANCELED, UPGRADED, DOWNGRADED, PLAN_CHANGE_SCHEDULED,
-           PENDING_CHANGE_APPLIED, PAYMENT_CARD_SWAPPED, PAYMENT_METHOD_LOST, INVOICE_CREATED, INVOICE_PAID, INVOICE_PAYMENT_FAILED,
+           PENDING_CHANGE_APPLIED, PAYMENT_CARD_SWAPPED, PAYMENT_METHOD_LOST, ROUTING_PIN_BLOCKED, INVOICE_CREATED, INVOICE_PAID,
+           INVOICE_PAYMENT_FAILED,
            INVOICE_VOIDED, CARD_ADDED, CARD_SET_DEFAULT, CARD_UPDATED, CARD_DEACTIVATED, CARD_EXPIRING_SOON, CARD_EXPIRED].freeze
   end
 
@@ -128,6 +137,17 @@ module Lunixi
 
   # Fields of a plan's billing rule.
   SUBSCRIPTION_BILLING_RULE_FIELDS = %w[frequency interval byMonthDay byWeekDay timezone lastDayOfMonthFix count].freeze
+
+  # Fields of a subscription's routing (only on a subscription with a pin): requested (the pin; a field
+  # not given is nil) and blocked (SUBSCRIPTION_ROUTING_BLOCK_FIELDS, or nil).
+  SUBSCRIPTION_ROUTING_FIELDS = %w[requested blocked].freeze
+
+  # Fields of routing.blocked: code (payment.routing.*), reason (a RoutingPinReason value or nil), at
+  # (ISO 8601).
+  SUBSCRIPTION_ROUTING_BLOCK_FIELDS = %w[code reason at].freeze
+
+  # Fields of the subscription.routing_pin_blocked event data.
+  SUBSCRIPTION_ROUTING_PIN_BLOCKED_FIELDS = %w[subscriptionId invoiceId routing code reason blockedAt].freeze
 
   subscriptions_base = '/api/v1/subscriptions'
   portal_panel = '/api/panel/v1/subscriptions/portal'
@@ -144,7 +164,7 @@ module Lunixi
     'create' => route.call('POST', "#{subscriptions_base}/subscriptions",
                            idempotency_key: 'required', required: %w[customerId planId idempotencyKey],
                            optional: %w[paymentCardId paymentMethodId collectionMethod priceUpdatePolicy entitlementPolicy billingTimezone startsAt
-                                        chargeOnCreate billingCycleAnchorOverride skipTrial metadata]),
+                                        chargeOnCreate billingCycleAnchorOverride skipTrial metadata routing]),
     'get' => route.call('GET', "#{subscriptions_base}/subscriptions/:subscriptionId"),
     'list' => route.call('GET', "#{subscriptions_base}/subscriptions", query: %w[customerId status] + cursor_query),
     'cancel' => route.call('POST', "#{subscriptions_base}/subscriptions/:subscriptionId/cancel", required: %w[cancelAtPeriodEnd], optional: %w[reason]),
@@ -152,6 +172,9 @@ module Lunixi
     'resume' => route.call('POST', "#{subscriptions_base}/subscriptions/:subscriptionId/resume"),
     'changePlan' => route.call('POST', "#{subscriptions_base}/subscriptions/:subscriptionId/change-plan",
                                idempotency_key: 'optional', required: %w[newPlanId], optional: %w[behavior reason idempotencyKey]),
+    # routing nil removes the pin; the key is required (an empty body is 400).
+    'updateRouting' => route.call('POST', "#{subscriptions_base}/subscriptions/:subscriptionId/routing",
+                                  required: %w[routing], optional: %w[reason]),
     'auditLogs' => route.call('GET', "#{subscriptions_base}/subscriptions/:subscriptionId/audit-logs", query: %w[limit pageToken]),
 
     'plans.create' => route.call('POST', "#{subscriptions_base}/plans",

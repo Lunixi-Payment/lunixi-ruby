@@ -19,7 +19,7 @@ class PaymentValuesTest < Minitest::Test
 
   def test_field_lists
     assert_equal %w[mobileBilling wallet promissoryNote mealCard openBanking shoppingLoan bankTransfer], Lunixi::METHOD_BLOCK_FIELDS
-    assert_equal %w[card installment installmentQuoteToken force3D], Lunixi::CARD_ONLY_FIELDS
+    assert_equal %w[card installment installmentQuoteToken force3D cardRewardSelection], Lunixi::CARD_ONLY_FIELDS
     assert_equal %w[otp consentAccepted fields], Lunixi::PAYMENT_ACTION_CONFIRM_FIELDS
     assert_equal %w[mobileBilling wallet promissoryNote], Lunixi::SPLIT_LEG_BLOCK_FIELDS
     assert_equal %w[status currency createdFrom createdTo orderId ownerRef limit after], Lunixi::LIST_SPLIT_PAYMENTS_FILTERS

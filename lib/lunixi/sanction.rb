@@ -17,8 +17,25 @@ module Lunixi
   #
   # Answers are the envelope's data. The envelope's requestId is the HTTP request's id; the screening's
   # own id is data.screeningRequestId (name screening). Lists return a Lunixi::ListPage.
+  #
+  # Bulk screening (/api/v1/sanction/batches): writes need sanction:batch_screen and actor_id, sent as
+  # X-Actor-Id (the person in your organization acting; required with an API key); reads need
+  # sanction:batch_view. Heavy writes may answer 503 sanction.batch.capacity_busy with Retry-After.
   class Sanction
     BLOCKING_DECISIONS = %w[block blocked reject rejected review hit escalate].freeze
+    ACTOR_ID = /\A[A-Za-z0-9._@+-]{1,64}\z/
+    # The optional Idempotency-Key of a screening: 8–120 printable ASCII characters without spaces.
+    SCREENING_KEY = /\A[\x21-\x7E]{8,120}\z/
+    # The screenings that take it (the transport applies the same format there).
+    SCREENING_ROUTE = %r{\A/api/v1/sanction/(?:screening/|intelligence/public-procurement-ban(?:\?|\z))}
+
+    # Checks the optional Idempotency-Key of a screening; returns it.
+    def self.screening_key!(key)
+      return key if key.is_a?(String) && key.match?(SCREENING_KEY)
+
+      raise ConfigurationError, 'idempotency_key of a screening must be 8-120 printable ASCII characters without spaces.'
+    end
+    include SanctionBatch
 
     # Whether a screening answer (the data a screen_* method returned) can be read as "nothing found":
     # no match or hit of any kind, no listed or blocking flag, no blocking decision, and, when it reports
@@ -34,35 +51,52 @@ module Lunixi
       true
     end
 
-    def initialize(client)
+    def initialize(client, storage_transport: nil)
       @client = client
+      @storage_transport = storage_transport
     end
 
     # Person or organization: { name, subjectType?, country?, dateOfBirth?, identifiers?, riskDomains?,
-    # mode?, threshold?, customerReference? }.
-    def screen_name(request)
-      screening('screenName', request)
+    # mode?, threshold?, customerReference?, nationality?, residenceCountry?, registrationCountry? }.
+    #
+    # nationality and residenceCountry (a person) and registrationCountry (an organization) are
+    # ISO 3166-1 alpha-2 codes read only by the country risk lists, never by name matching; the answer's
+    # jurisdictionRisk reports them. A field that does not apply to the subject type is refused with 400 sanction.screen_name.failed,
+    # details.issues[].code FIELD_NOT_APPLICABLE_FOR_SUBJECT_TYPE; an invalid code likewise (NATIONALITY_INVALID,
+    # RESIDENCE_COUNTRY_INVALID, REGISTRATION_COUNTRY_INVALID). A country on the FATF call-for-action
+    # list turns an allow into a review (REVIEW_HIGH_RISK_JURISDICTION); a country never blocks.
+    def screen_name(request = nil, idempotency_key: nil, **fields)
+      screening('screenName', keyed_body(request, fields), idempotency_key)
     end
 
     # Crypto wallet address (exact match against the listed addresses).
-    def screen_wallet(request)
-      screening('screenWallet', request)
+    def screen_wallet(request = nil, idempotency_key: nil, **fields)
+      screening('screenWallet', keyed_body(request, fields), idempotency_key)
+    end
+
+    # Website or host against the websites of the active list publication: { website, customerReference? }
+    # (website: a URL or host, at most 2048 characters). The host is compared in canonical form (lower
+    # case, punycode, no www., port or path): a hit is the listed host itself (EXACT_HOST) or a subdomain
+    # of it (PARENT_DOMAIN). The answer carries screeningRequestId, website, domain, matched, riskScore,
+    # decision (review or allow, never a block), hits and the publication evidence.
+    def screen_website(request = nil, idempotency_key: nil, **fields)
+      screening('screenWebsite', keyed_body(request, fields), idempotency_key)
     end
 
     # Bank account / IBAN against your own deny list and account risk data (no list publication).
-    def screen_account(request)
-      screening('screenAccount', request)
+    def screen_account(request = nil, idempotency_key: nil, **fields)
+      screening('screenAccount', keyed_body(request, fields), idempotency_key)
     end
 
     # Every party and account of a transaction, against one list publication.
-    def screen_transaction(request)
-      screening('screenTransaction', request)
+    def screen_transaction(request = nil, idempotency_key: nil, **fields)
+      screening('screenTransaction', keyed_body(request, fields), idempotency_key)
     end
 
     # Public procurement debarment lists, by name and TCKN / VKN. A list that is not published makes
     # coverageStatus PARTIAL and is named in uncoveredSources: no match is not a clean result for it.
-    def screen_public_procurement_ban(request)
-      screening('screenPublicProcurementBan', request)
+    def screen_public_procurement_ban(request = nil, idempotency_key: nil, **fields)
+      screening('screenPublicProcurementBan', keyed_body(request, fields), idempotency_key)
     end
 
     # Adverse media. Runs only when your adverse-media policy is enabled.
@@ -174,8 +208,11 @@ module Lunixi
 
     private
 
-    def screening(name, request)
-      checked(invoke(name, body: request))
+    # idempotency_key: the optional Idempotency-Key of the name, wallet, website, account and public
+    # procurement ban screenings (8–120 printable ASCII characters; the gateway answers 400
+    # sanction.idempotency_key.invalid otherwise). Nothing is sent without it.
+    def screening(name, request, idempotency_key = nil)
+      checked(invoke(name, body: request, idempotency_key: idempotency_key))
     end
 
     def page(name, filters)
@@ -186,13 +223,36 @@ module Lunixi
       RouteResponse.unwrap(invoke(name, params: { 'entityId' => entity_id }, query: RouteRequest.compact(query)))
     end
 
-    # Sends one route of SANCTION_ROUTES with the access token (no request signature).
-    def invoke(name, params: {}, body: nil, query: nil)
+    # Sends one route of SANCTION_ROUTES with the access token (no request signature); X-Actor-Id and the
+    # Idempotency-Key go only to the routes that take them.
+    def invoke(name, params: {}, body: nil, query: nil, actor_id: nil, idempotency_key: nil)
       route = SANCTION_ROUTES.fetch(name)
+      actor = route['actorId'] ? actor!(actor_id) : nil
+      key = if route['idempotencyKey'] then batch_key!(idempotency_key)
+            elsif !idempotency_key.nil? then Sanction.screening_key!(idempotency_key)
+            end
       path = RouteRequest.path!(route['path'], params)
       filters = RouteRequest.query!(query, route['query'] || [], name)
       payload = route['method'] == 'GET' ? nil : body!(name, route, body || {})
-      @client.request(route['method'], path, body: payload, query: filters, signed: false)
+      @client.request(route['method'], path, body: payload, query: filters, signed: false, actor_id: actor, idempotency_key: key)
+    end
+
+    # The body of a keyed screening: the request hash and/or the keyword fields (a braceless call such as
+    # screen_name(name: 'X') arrives as keywords because these methods also take idempotency_key:).
+    def keyed_body(request, fields)
+      return request if fields.empty?
+      return fields if request.nil?
+      raise ConfigurationError, 'request must be a Hash.' unless request.is_a?(Hash)
+
+      request.merge(fields)
+    end
+
+    def actor!(actor_id)
+      actor = actor_id.is_a?(String) ? actor_id.strip : ''
+      return actor if actor.match?(ACTOR_ID)
+
+      raise ConfigurationError, 'actor_id (X-Actor-Id) is required: the person in your organization acting, 1-64 characters of ' \
+                                'letters, digits and . _ @ + -'
     end
 
     def body!(name, route, body)

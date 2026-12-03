@@ -5,7 +5,7 @@ require 'time'
 
 module Lunixi
   # Thread-safe server-side gateway client. Responses retain the gateway envelope.
-  class Client
+  class Client # rubocop:disable Metrics/ClassLength -- one entry point for every product client
     AUTH_PATH = '/api/v1/auth/token'
     METHODS = %w[GET HEAD POST PUT PATCH DELETE].freeze
     ACCEPT_JSON = 'application/json'
@@ -39,7 +39,8 @@ module Lunixi
       @physical_pos_management = PhysicalPosManagement.new(physical_pos_gateway)
       @wallet = Wallet.new(self)
       @bank_connect = BankConnect.new(self, max_retries: max_retries, backoff: ->(attempt) { pause(attempt, {}) })
-      @sanction = Sanction.new(self)
+      # The transport also carries the bulk screening file part PUTs to storage, outside Client#request.
+      @sanction = Sanction.new(self, storage_transport: @transport)
       @insurance = Insurance.new(self)
       @subscriptions = Subscriptions.new(self)
       @kyc = Kyc.new(self)
@@ -51,8 +52,10 @@ module Lunixi
     # not invent field schemas, interpret financial results or retry an unsafe POST. With binary: true a
     # 2xx body is returned as frozen bytes; accept: names the media types the endpoint answers with.
     # max_retries: lowers the client's retry budget for this call (0 sends a single attempt).
-    def request(method, path, body: nil, query: {}, idempotency_key: nil, signed: true, binary: false, accept: ACCEPT_JSON,
-                max_retries: nil)
+    # actor_id is sent as X-Actor-Id: the person in your organization acting, on endpoints that record a
+    # person's action (validated by the operation that needs it).
+    def request(method, path, body: nil, query: {}, idempotency_key: nil, signed: true, binary: false, accept: ACCEPT_JSON, # rubocop:disable Metrics/ParameterLists -- transport options are keyword arguments
+                max_retries: nil, actor_id: nil)
       method = method.to_s.upcase
       raise ConfigurationError, 'Unsupported HTTP method' unless METHODS.include?(method)
       raise ConfigurationError, 'GET and HEAD cannot have a body' if %w[GET HEAD].include?(method) && !body.nil?
@@ -69,7 +72,9 @@ module Lunixi
       bytes = body.nil? ? nil : JsonBody.dump(body)
       raise ConfigurationError, 'Request body exceeds the size limit' if bytes && bytes.bytesize > 1024 * 1024
 
-      perform_request(method, path, bytes, key, signed, binary, accept, retries)
+      raise ConfigurationError, 'Invalid X-Actor-Id' unless actor_id.nil? || actor_id.match?(/\A[A-Za-z0-9._@+-]{1,64}\z/)
+
+      perform_request(method, path, bytes, key, signed, binary, accept, retries, actor_id)
     end
 
     # Validates caller-owned durable keys; a generated key on every retry is unsafe.
@@ -95,6 +100,7 @@ module Lunixi
       return RouteRequest.printable_idempotency_key!(key) if path.match?(RouteRequest::PRINTABLE_KEY_ROUTE)
       return WalletInvoker.idempotency_key!(key) if path.match?(WalletInvoker::ROUTE)
       return RouteTable.idempotency_key!(key) if path.match?(RouteTable::KEY_ROUTE)
+      return Sanction.screening_key!(key) if path.match?(Sanction::SCREENING_ROUTE)
 
       self.class.idempotency_key!(key)
     end
@@ -106,13 +112,13 @@ module Lunixi
       max_retries
     end
 
-    def perform_request(method, path, bytes, key, signed, binary, accept, max_retries)
+    def perform_request(method, path, bytes, key, signed, binary, accept, max_retries, actor_id = nil)
       safe_to_retry = %w[GET HEAD].include?(method) || !key.nil?
       retries = 0
       reauthenticated = false
       loop do
         token = access_token
-        response = transmit(method, path, bytes, key, token, signed, accept)
+        response = transmit(method, path, bytes, key, token, signed, accept, actor_id)
         if response.status == 401 && !reauthenticated && safe_to_retry
           invalidate_token(token)
           reauthenticated = true
@@ -188,11 +194,12 @@ module Lunixi
       headers
     end
 
-    def transmit(method, path, body, key, token, signed, accept = ACCEPT_JSON)
+    def transmit(method, path, body, key, token, signed, accept = ACCEPT_JSON, actor_id = nil)
       headers = { 'Accept' => accept, 'User-Agent' => "lunixi-sdk-ruby/#{VERSION}" }
       headers['Authorization'] = "Bearer #{token}" if token
       headers['Content-Type'] = 'application/json' unless body.nil?
       headers['Idempotency-Key'] = key if key
+      headers['X-Actor-Id'] = actor_id if actor_id
       headers.merge!(signed_headers(method, path, body)) if signed
       response = @transport.call(method: method, uri: URI.parse(@origin + path), headers: headers.freeze, body: body)
       unless response.is_a?(Response) && response.status.is_a?(Integer) && response.headers.is_a?(Hash) && response.body.is_a?(String)

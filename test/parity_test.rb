@@ -33,7 +33,13 @@ class ParityTest < Minitest::Test
                   'WalletOtpChannel.ALL' => Lunixi::WalletOtpChannel::ALL, 'WalletQrImageFormat.ALL' => Lunixi::WalletQrImageFormat::ALL,
                   'WalletQrType.ALL' => Lunixi::WalletQrType::ALL },
     'bank-connect' => Lunixi::BANK_CONNECT_FILTERS.to_h { |route, filters| ["BANK_CONNECT_FILTERS.#{route}", filters] }.merge(
+      Lunixi::BANK_POS_FILTERS.to_h { |route, filters| ["BANK_POS_FILTERS.#{route}", filters] },
       'BANK_CONNECT_EVENT_TYPES' => Lunixi::BankConnectEvents::ALL, 'BANK_TRANSFER_EVENT_TYPES' => Lunixi::BankTransferEvents::ALL,
+      'BANK_POS_EVENT_TYPES' => Lunixi::BankPosEvents::ALL, 'BANK_TRANSFER_RECEIVER_FIELDS' => Lunixi::BANK_TRANSFER_RECEIVER_FIELDS,
+      'BankTransferRoutes.RECEIVER_FIELDS' => Lunixi::BANK_TRANSFER_RECEIVER_FIELDS, 'BankPosEvents.ALL' => Lunixi::BankPosEvents::ALL,
+      'BankPosRecordStatus.ALL' => Lunixi::BankPosRecordStatus::ALL, 'BankPosTransactionType.ALL' => Lunixi::BankPosTransactionType::ALL,
+      'BankTransferArrival.ALL' => Lunixi::BankTransferArrival::ALL, 'BankFastStatus.ALL' => Lunixi::BankFastStatus::ALL,
+      'BankTransferPreviewNote.ALL' => Lunixi::BankTransferPreviewNote::ALL,
       'BankAccountStatus.ALL' => Lunixi::BankAccountStatus::ALL, 'BankAvailability.ALL' => Lunixi::BankAvailability::ALL,
       'BankCapability.ALL' => Lunixi::BankCapability::ALL, 'BankConnectionStatus.ALL' => Lunixi::BankConnectionStatus::ALL,
       'BankFxOrderStatus.ALL' => Lunixi::BankFxOrderStatus::ALL, 'BankFxRequestedSide.ALL' => Lunixi::BankFxRequestedSide::ALL,
@@ -65,6 +71,9 @@ class ParityTest < Minitest::Test
                          'SUBSCRIPTION_ACTIVE_STATES' => Lunixi::SUBSCRIPTION_ACTIVE_STATES,
                          'SUBSCRIPTION_BILLING_RULE_FIELDS' => Lunixi::SUBSCRIPTION_BILLING_RULE_FIELDS,
                          'SUBSCRIPTION_EVENT_TYPES' => Lunixi::SUBSCRIPTION_EVENT_TYPES,
+                         'SUBSCRIPTION_ROUTING_FIELDS' => Lunixi::SUBSCRIPTION_ROUTING_FIELDS,
+                         'SUBSCRIPTION_ROUTING_BLOCK_FIELDS' => Lunixi::SUBSCRIPTION_ROUTING_BLOCK_FIELDS,
+                         'SUBSCRIPTION_ROUTING_PIN_BLOCKED_FIELDS' => Lunixi::SUBSCRIPTION_ROUTING_PIN_BLOCKED_FIELDS,
                          'SUBSCRIPTION_TERMINAL_STATES' => Lunixi::SUBSCRIPTION_TERMINAL_STATES,
                          'SubscriptionStatus.ACTIVE_STATES' => Lunixi::SubscriptionStatus::ACTIVE_STATES,
                          'SubscriptionStatus.TERMINAL_STATES' => Lunixi::SubscriptionStatus::TERMINAL_STATES },
@@ -72,11 +81,17 @@ class ParityTest < Minitest::Test
                'KYC_EVENT_TYPES' => Lunixi::KYC_EVENT_TYPES, 'KYC_SESSION_TERMINAL_STATES' => Lunixi::KYC_SESSION_TERMINAL_STATES,
                'SessionStatus.TERMINAL_STATES' => Lunixi::KycSessionStatus::TERMINAL_STATES, 'SessionType.ALL' => Lunixi::KycSessionType::ALL },
     'identity' => { 'IDENTITY_ANALYZE_FIELDS' => Lunixi::IDENTITY_ANALYZE_FIELDS },
+    'fraud' => { 'FRAUD_EVENT_TYPES' => Lunixi::FRAUD_EVENT_TYPES, 'UK_CLAIM_DEADLINE_KINDS' => Lunixi::UK_CLAIM_DEADLINE_KINDS,
+                 'UK_CLAIM_FIELDS' => Lunixi::UK_CLAIM_FIELDS, 'UK_CLAIM_PAYER_TYPES' => Lunixi::UK_CLAIM_PAYER_TYPES,
+                 'UK_CLAIM_PAYMENT_FIELDS' => Lunixi::UK_CLAIM_PAYMENT_FIELDS, 'UK_CLAIM_REPORTED_BY' => Lunixi::UK_CLAIM_REPORTED_BY,
+                 'UK_CLAIM_ROLES' => Lunixi::UK_CLAIM_ROLES, 'UK_CLAIM_SCAM_TYPES' => Lunixi::UK_CLAIM_SCAM_TYPES,
+                 'UK_CLAIM_SCHEMES' => Lunixi::UK_CLAIM_SCHEMES },
     'marketplace' => { 'MARKETPLACE_CHARGE_REQUIRED_FIELDS' => Lunixi::MARKETPLACE_CHARGE_REQUIRED_FIELDS,
                        'MARKETPLACE_SELLER_FIELDS' => Lunixi::MARKETPLACE_SELLER_FIELDS }
   }.freeze
   # Catalog enum groups ({ "NAME": "value" }) and the Ruby module whose String constants must equal them.
   ENUM_GROUPS = {
+    'fraud' => { 'FraudEvents' => Lunixi::FraudWebhookEvents },
     'payments' => { 'OrderFieldErrorCode' => Lunixi::OrderFieldErrorCode, 'OrderFieldReason' => Lunixi::OrderFieldReason },
     'payment-links' => { 'BuyerFieldRequirement' => Lunixi::BuyerFieldRequirement },
     'subscriptions' => { 'BillingRule' => Lunixi::SubscriptionBillingFrequency, 'ChangePlanRequest' => Lunixi::SubscriptionPlanChangeBehavior,
@@ -105,7 +120,8 @@ class ParityTest < Minitest::Test
   # Catalog pattern groups ({ "$pattern": "^…$" }) and the Ruby regexp (\A…\z) that must equal them.
   PATTERN_GROUPS = {
     'bank-connect' => { 'BANK_TRANSFER_IDEMPOTENCY_KEY_PATTERN' => Lunixi::BANK_TRANSFER_IDEMPOTENCY_KEY_PATTERN,
-                        'BANK_TRANSFER_PAYMENT_PURPOSE_PATTERN' => Lunixi::BANK_TRANSFER_PAYMENT_PURPOSE_PATTERN },
+                        'BANK_TRANSFER_PAYMENT_PURPOSE_PATTERN' => Lunixi::BANK_TRANSFER_PAYMENT_PURPOSE_PATTERN,
+                        'BANK_POS_CARD_BRAND_PATTERN' => Lunixi::BANK_POS_CARD_BRAND_PATTERN },
     'insurance' => { 'INSURANCE_IDEMPOTENCY_KEY_PATTERN' => Lunixi::INSURANCE_IDEMPOTENCY_KEY_PATTERN }
   }.freeze
 

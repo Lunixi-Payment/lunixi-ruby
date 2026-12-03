@@ -79,4 +79,94 @@ class FraudTest < Minitest::Test
     end
     assert_raises(Lunixi::ConfigurationError) { @sdk.fraud.events.record({ eventId: 'evt_3' }, idempotency_key: idempotency_key) }
   end
+
+  def uk_claim
+    { 'role' => 'sending', 'reportedAt' => '2026-11-24T09:15:00Z', 'externalClaimRef' => 'RCMS-2026-000123',
+      'payerType' => 'individual', 'scamType' => 'impersonation_bank_police',
+      'payments' => [{ 'executedAt' => '2026-11-23T16:02:00Z', 'amountMinor' => '250000', 'scheme' => 'faster_payments',
+                       'receivingPspCode' => '040004' }] }
+  end
+
+  def claim_transport
+    RecordingTransport.new do |request|
+      if request[:uri].path == '/api/v1/fraud/uk-claims'
+        response(201, { 'success' => true, 'data' => { 'id' => 'claim_1', 'caseId' => 'case_1', 'regime' => 'UK_APP_FPS',
+                                                       'claimState' => 'open', 'channel' => 'api', 'deadlineAlerts' => [] } })
+      else
+        response(200, { 'data' => [], 'pageInfo' => {} })
+      end
+    end
+  end
+
+  def test_uk_claims_open_posts_the_claim_with_x_actor_id_and_unwraps_the_envelope
+    transport = claim_transport
+    claim = client(transport: transport).fraud.uk_claims.open(uk_claim, actor_id: 'analyst.7')
+    assert_equal %w[claim_1 api], [claim['id'], claim['channel']]
+    sent = api_calls(transport).last
+    assert_equal ['POST', '/api/v1/fraud/uk-claims'], [sent[:method], sent[:uri].path]
+    assert_equal 'analyst.7', sent[:headers]['X-Actor-Id']
+    assert_equal '250000', JSON.parse(sent[:body])['payments'][0]['amountMinor']
+  end
+
+  def test_uk_claims_open_requires_a_valid_actor_id_before_any_request
+    transport = claim_transport
+    sdk = client(transport: transport)
+    [nil, '', 'a:b', 'a b', 'x' * 65].each do |actor_id|
+      error = assert_raises(Lunixi::ConfigurationError) { sdk.fraud.uk_claims.open(uk_claim, actor_id: actor_id) }
+      assert_match(/X-Actor-Id/, error.message)
+    end
+    assert_empty api_calls(transport)
+  end
+
+  def test_uk_claims_open_rejects_unknown_fields_numeric_amounts_and_non_gbp_locally
+    transport = claim_transport
+    sdk = client(transport: transport)
+    numeric = uk_claim.tap { |claim| claim['payments'][0]['amountMinor'] = 250_000 }
+    staff = uk_claim.merge('payerStaffCount' => '12')
+    turnover = uk_claim.merge('payerTurnoverOrBalanceEurMinor' => 100)
+    {
+      /merchantId/ => uk_claim.merge('merchantId' => 'other'),
+      /tenantId/ => uk_claim.merge(tenantId: 'other'),
+      /payments\[0\]\.amountMinor must be a minor-unit/ => numeric,
+      /payerTurnoverOrBalanceEurMinor must be a minor-unit/ => turnover,
+      /payerStaffCount/ => staff,
+      /GBP/ => uk_claim.merge('currency' => 'EUR'),
+      /1 to 200/ => uk_claim.merge('payments' => []),
+      /role/ => uk_claim.merge('role' => 'payer'),
+      /role is required/ => uk_claim.except('role'),
+      /reportedAt/ => uk_claim.except('reportedAt'),
+      /executedAt/ => uk_claim.tap { |claim| claim['payments'][0].delete('executedAt') },
+      /amountMinor is required/ => uk_claim.tap { |claim| claim['payments'][0].delete('amountMinor') },
+      /Unknown payments\[0\] field "iban"/ => uk_claim.tap { |claim| claim['payments'][0]['iban'] = 'GB00' }
+    }.each do |message, claim|
+      error = assert_raises(Lunixi::ConfigurationError, message.source) { sdk.fraud.uk_claims.open(claim, actor_id: 'analyst.7') }
+      assert_match message, error.message
+    end
+    assert_empty api_calls(transport)
+  end
+
+  def test_uk_claims_open_accepts_1_to_200_payments
+    transport = claim_transport
+    sdk = client(transport: transport)
+    payment = uk_claim['payments'][0]
+    sdk.fraud.uk_claims.open(uk_claim.merge('payments' => Array.new(200) { payment }, 'payerStaffCount' => 4,
+                                            payerAnnualIncomeGbpMinor: '0'), actor_id: ' analyst.7 ')
+    assert_equal 'analyst.7', api_calls(transport).last[:headers]['X-Actor-Id']
+    assert_raises(Lunixi::ConfigurationError) do
+      sdk.fraud.uk_claims.open(uk_claim.merge('payments' => Array.new(201) { payment }), actor_id: 'analyst.7')
+    end
+    assert_equal 1, api_calls(transport).size
+  end
+
+  def test_x_actor_id_is_not_sent_on_other_fraud_calls
+    transport = claim_transport
+    client(transport: transport).fraud.decisions.list
+    assert_nil api_calls(transport).last[:headers]['X-Actor-Id']
+  end
+
+  def test_fraud_webhook_event_types
+    assert_equal 'fraud.uk_claim.deadline', Lunixi::FraudWebhookEvents::UK_CLAIM_DEADLINE
+    assert_includes Lunixi::FRAUD_EVENT_TYPES, Lunixi::FraudWebhookEvents::UK_CLAIM_DEADLINE
+    assert_equal %w[receiving_notify reimburse hard_close], Lunixi::UK_CLAIM_DEADLINE_KINDS
+  end
 end

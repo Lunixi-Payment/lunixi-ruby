@@ -60,8 +60,11 @@ module Lunixi
 
     # { customerId, planId, paymentCardId?, paymentMethodId?, collectionMethod?, priceUpdatePolicy?,
     # entitlementPolicy?, billingTimezone?, startsAt?, chargeOnCreate?, billingCycleAnchorOverride?,
-    # skipTrial?, metadata? }. The Idempotency-Key is required (idempotency_key: or the request's
-    # idempotencyKey; both given, they must agree) and is sent in the body as well.
+    # skipTrial?, metadata?, routing? }. The Idempotency-Key is required (idempotency_key: or the request's
+    # idempotencyKey; both given, they must agree) and is sent in the body as well. routing
+    # ({ providerCode:, credentialId:, mode: }) is stored on the subscription and sent with every period
+    # charge and retry; these charges have no 3D Secure step, so a STRICT target that needs it answers
+    # 422 payment.routing.pin_not_eligible and the charge is not retried daily.
     def create(request, idempotency_key: nil)
       body = RouteRequest.wire_hash!(request, 'create request')
       key = RouteTable.idempotency_key_of('create', body, idempotency_key)
@@ -71,6 +74,7 @@ module Lunixi
       SubscriptionRules.boolean!(body, 'skipTrial')
       raise ConfigurationError, "'metadata' must be a Hash." if body.key?('metadata') && !body['metadata'].is_a?(Hash)
 
+      RoutingPin.field!(body)
       @routes.data('create', body: body, idempotency_key: key)
     end
 
@@ -113,6 +117,22 @@ module Lunixi
       body['idempotencyKey'] = key.strip if key.is_a?(String) && !key.strip.empty?
       body['behavior'] = RouteValue.one_of!(body['behavior'].to_s.upcase, SubscriptionPlanChangeBehavior::ALL, 'behavior') if body.key?('behavior')
       @routes.data('changePlan', params: { 'subscriptionId' => subscription_id }, body: body, idempotency_key: key)
+    end
+
+    # Changes the routing pin of the subscription's charges (POST …/subscriptions/{id}/routing). routing
+    # is a pin Hash ({ providerCode:, credentialId:, mode: }) or nil to remove the pin (normal routing);
+    # reason (at most 500 characters) goes to the audit trail. The block mark is cleared and an open
+    # invoice held by the old pin is charged again in the next retry round. Returns the subscription
+    # (read its pin with Lunixi::SubscriptionRouting.from_subscription).
+    def update_routing(subscription_id, routing, reason: nil)
+      body = { 'routing' => routing.nil? ? nil : RoutingPin.pin!(routing) }
+      unless reason.nil? || reason == ''
+        raise ConfigurationError, 'reason must be a String' unless reason.is_a?(String)
+        raise ConfigurationError, 'reason must be at most 500 characters' if reason.length > 500
+
+        body['reason'] = reason
+      end
+      @routes.data('updateRouting', params: { 'subscriptionId' => subscription_id }, body: body, null_fields: %w[routing])
     end
 
     # The audit trail of a subscription; filters limit, pageToken.

@@ -12,7 +12,7 @@ module Lunixi
   end
 
   # Reads product webhooks through the signature check, never around it. Not a public API; use
-  # BankConnectWebhook, BankTransferWebhook or InsuranceWebhook.
+  # BankConnectWebhook, BankTransferWebhook, BankPosWebhook or InsuranceWebhook.
   module ProductWebhook
     module_function
 
@@ -79,6 +79,22 @@ module Lunixi
 
     def from_event(verified_event)
       ProductWebhook.read(verified_event, FIELDS, 'bank transfer')
+    end
+  end
+
+  # bank_pos.day_closed (BankPosEvents): a POS account's day closed; data holds BANK_POS_DAY_CLOSED_FIELDS
+  # (acquiringAccountId is the POS account id; amounts are minor-unit strings, counts integers).
+  module BankPosWebhook
+    FIELDS = BankPosEvents::ALL.to_h { |type| [type, BANK_POS_DAY_CLOSED_FIELDS] }.freeze
+
+    module_function
+
+    def parse(raw_body, headers, secret_or_verifier, tolerance: 300)
+      ProductWebhook.parse(raw_body, headers, secret_or_verifier, FIELDS, 'bank POS', tolerance)
+    end
+
+    def from_event(verified_event)
+      ProductWebhook.read(verified_event, FIELDS, 'bank POS')
     end
   end
 

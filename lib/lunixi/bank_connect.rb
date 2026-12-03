@@ -16,19 +16,23 @@ module Lunixi
   # outside its set, limit outside 1–100, more than 100 account ids, a malformed amount or a bad date
   # window raises ConfigurationError. Filter keys are the wire names (snake_case works too).
   #
-  # Money movement is on transfers (Lunixi::BankConnectTransfers) and fx (Lunixi::BankConnectFx), for a
-  # connection whose capabilities include OUTGOING_TRANSFER / FX_EXCHANGE.
+  # Money movement is on transfers (Lunixi::BankConnectTransfers), transfer_recipients
+  # (Lunixi::BankConnectTransferRecipients) and fx (Lunixi::BankConnectFx), for a connection whose
+  # capabilities include OUTGOING_TRANSFER / FX_EXCHANGE. The bank's merchant (POS) records are read on
+  # pos_accounts (Lunixi::BankConnectPosAccounts) for a connection with POS_ACQUIRING.
   #
   # Answers are the envelope's data; lists return a Lunixi::ListPage.
   class BankConnect
     BASE = '/api/v1/bank-connect'
-    attr_reader :transfers, :fx
+    attr_reader :transfers, :fx, :transfer_recipients, :pos_accounts
 
     def initialize(client, max_retries:, backoff:)
       @client = client
       invoker = BankTransferInvoker.new(client, max_retries: max_retries, backoff: backoff)
       @transfers = BankConnectTransfers.new(invoker)
       @fx = BankConnectFx.new(invoker)
+      @transfer_recipients = BankConnectTransferRecipients.new(invoker)
+      @pos_accounts = BankConnectPosAccounts.new(client)
     end
 
     # The bank catalogue: whether each bank can be connected and what is read from it.
@@ -129,8 +133,13 @@ module Lunixi
   # Every route, reads included, is signed and needs bank-connect:transfer; the key must have an IP
   # allowlist and the request must come from a listed IP (403 bank_connect.auth.ip_allowlist_required /
   # ip_not_allowed). With an API key there is no e-mail code: create answers SUBMITTED and the transfer
-  # is queued for the bank. Follow it with get or the bank_transfer.* webhooks. The bank chooses the rail;
-  # Lunixi does not check the balance.
+  # is queued for the bank. Follow it with get or the bank_transfer.* webhooks. The rail (own account,
+  # same bank, FAST or EFT) is set when the transfer is created; preview shows it beforehand. Lunixi does
+  # not check the balance.
+  #
+  # The receiver is exactly one of receiverIban (typed IBAN), recipientId (a saved recipient, see
+  # bank_connect.transfer_recipients) or receiverAccountId (your own account on the same connection:
+  # internal transfer).
   class BankConnectTransfers
     def initialize(invoker)
       @invoker = invoker
@@ -142,10 +151,26 @@ module Lunixi
       @invoker.data('listTransferPurposes', query: { 'connectionId' => RouteValue.text!(connection_id, 'connectionId') })
     end
 
-    # Creates an outgoing transfer (HTTP 201): { transfer, stepUp, replayed }. request: accountId,
-    # receiverIban (TR IBAN, at most 42 characters), receiverName (2–140 characters), amountMinor (a
-    # positive minor-unit string: "150075" = 1,500.75 TRY), optional currency, paymentPurpose and
-    # description (at most 140 characters).
+    # Route preview: { rail, arrival, receiverBank, receiverIbanMasked, ownAccount, fastStatus, notes }.
+    # Stores nothing and sends nothing to the bank. request: accountId, amountMinor, exactly one receiver
+    # field (receiverIban | recipientId | receiverAccountId), optional currency. rail UNKNOWN: the bank
+    # offers no preview; the transfer can still be sent. Creating the transfer applies the same rule
+    # (transfer.plannedRail). notes are BankTransferPreviewNote codes.
+    def preview(request)
+      body = @invoker.body!('previewTransfer', request)
+      BankTransferInvoker.check_receiver!('previewTransfer', body)
+      body['currency'] = RouteValue.currency!(body['currency'], 'currency') if body.key?('currency')
+      @invoker.post('previewTransfer', body)
+    end
+
+    # Creates an outgoing transfer (HTTP 201): { transfer, stepUp, replayed }. request: accountId, exactly
+    # one receiver field — receiverIban (TR IBAN, at most 42 characters), recipientId (saved recipient) or
+    # receiverAccountId (your own account, internal transfer) —, receiverName (2–140 characters; required
+    # with receiverIban, otherwise the saved / account name is used when left out), amountMinor (a
+    # positive minor-unit string: "150075" = 1,500.75 TRY), optional currency, paymentPurpose, description
+    # (at most 140 characters) and saveRecipient ({ nickname: }: add or update the receiver in your saved
+    # recipients once the bank accepts the transfer; ignored with receiverAccountId). The transfer
+    # carries plannedRail, railFallbackFrom, recipientId and receiverAccountId.
     #
     # idempotency_key (8–200 printable ASCII) is generated (UUID v4) when nil; a network error or a 5xx
     # is retried with the same key and body. Keep your own key (e.g. your payout id) to retry safely
@@ -175,6 +200,57 @@ module Lunixi
 
     def inspect
       '#<Lunixi::BankConnectTransfers>'
+    end
+  end
+
+  # bank_connect.transfer_recipients: saved recipients (/api/v1/bank-connect/transfer-recipients). Same
+  # scope and IP allowlist rule as transfers. The full IBAN is never returned (only ibanMasked); send
+  # money to a saved recipient with transfers.create(recipientId: ...). One recipient per IBAN and
+  # environment: creating an existing IBAN is 409 bank_connect.transfer.recipient_exists
+  # (details.recipientId).
+  class BankConnectTransferRecipients
+    def initialize(invoker)
+      @invoker = invoker
+    end
+
+    # Saved recipients, newest first. Filters: q (1–64 characters; name, nickname or bank name), limit
+    # 1–100, cursor.
+    def list(**filters)
+      @invoker.page('listTransferRecipients', query: BankConnectFilters.transfer_query!(filters, 'listTransferRecipients'))
+    end
+
+    def iterate(**filters, &block)
+      RouteResponse.each_item(filters, block) { |query| list(**query) }
+    end
+
+    # Adds a recipient (HTTP 201). request: iban (TR IBAN), name (2–140 characters), optional nickname (at
+    # most 64 characters).
+    def create(request)
+      body = @invoker.body!('createTransferRecipient', request)
+      body['name'] = BankTransferInvoker.name!('name', body['name'])
+      body['nickname'] = BankTransferInvoker.nickname!(body['nickname']) if body.key?('nickname')
+      @invoker.post('createTransferRecipient', body)
+    end
+
+    # Changes name and/or nickname; the IBAN cannot change. nickname: '' removes the nickname (sent as is).
+    def update(recipient_id, changes)
+      given = RouteRequest.wire_keys!(changes, %w[name nickname], 'updateTransferRecipient')
+      body = {}
+      body['name'] = BankTransferInvoker.name!('name', given['name']) if given.key?('name')
+      body['nickname'] = BankTransferInvoker.nickname!(given['nickname']) if given.key?('nickname')
+      raise ConfigurationError, 'updateTransferRecipient needs name or nickname.' if body.empty?
+
+      @invoker.post('updateTransferRecipient', body, params: { 'recipientId' => recipient_id })
+    end
+
+    # Removes a recipient: { deleted: true }. Past transfers are not affected and the IBAN can be added
+    # again.
+    def delete(recipient_id)
+      @invoker.data('deleteTransferRecipient', params: { 'recipientId' => recipient_id })
+    end
+
+    def inspect
+      '#<Lunixi::BankConnectTransferRecipients>'
     end
   end
 
@@ -239,12 +315,27 @@ module Lunixi
   # take the caller's key (checked) or a new UUID v4, and are retried with the same key and body after
   # a network error or a 5xx. Not a public API.
   class BankTransferInvoker
-    def self.check_transfer!(body)
-      raise ConfigurationError, "'receiverIban' must be at most #{BANK_TRANSFER_IBAN_MAX} characters." if body['receiverIban'].length > BANK_TRANSFER_IBAN_MAX
-      unless body['receiverName'].length.between?(BANK_TRANSFER_RECEIVER_NAME_MIN, BANK_TRANSFER_RECEIVER_NAME_MAX)
-        raise ConfigurationError, "'receiverName' must be #{BANK_TRANSFER_RECEIVER_NAME_MIN}-#{BANK_TRANSFER_RECEIVER_NAME_MAX} characters."
+    # Exactly one of receiverIban / recipientId / receiverAccountId (the gateway answers 400
+    # receiver.exactly_one_required otherwise); returns the receiver field.
+    def self.check_receiver!(name, body)
+      given = BANK_TRANSFER_RECEIVER_FIELDS.select { |key| body.key?(key) }
+      raise ConfigurationError, "#{name} takes exactly one of #{BANK_TRANSFER_RECEIVER_FIELDS.join(', ')}." unless given.length == 1
+
+      field = given.first
+      body[field] = RouteValue.text!(body[field], field)
+      if field == 'receiverIban' && body[field].length > BANK_TRANSFER_IBAN_MAX
+        raise ConfigurationError, "'receiverIban' must be at most #{BANK_TRANSFER_IBAN_MAX} characters."
       end
 
+      field
+    end
+
+    def self.check_transfer!(body)
+      receiver = check_receiver!('createTransfer', body)
+      raise ConfigurationError, 'createTransfer requires receiverName with receiverIban.' if receiver == 'receiverIban' && !body.key?('receiverName')
+
+      body['receiverName'] = name!('receiverName', body['receiverName']) if body.key?('receiverName')
+      body['saveRecipient'] = save_recipient!(body['saveRecipient']) if body.key?('saveRecipient')
       body['currency'] = RouteValue.currency!(body['currency'], 'currency') if body.key?('currency')
       if body.key?('paymentPurpose') && !(body['paymentPurpose'].is_a?(String) && body['paymentPurpose'].match?(BANK_TRANSFER_PAYMENT_PURPOSE_PATTERN))
         raise ConfigurationError, "'paymentPurpose' must be a code from list_purposes (letters, digits, underscore; at most 64)."
@@ -252,6 +343,31 @@ module Lunixi
 
       check_description!(body['description']) if body.key?('description')
       body
+    end
+
+    # A receiver or recipient name: 2–140 characters, trimmed.
+    def self.name!(field, value)
+      name = RouteValue.text!(value, field)
+      return name if name.length.between?(BANK_TRANSFER_RECEIVER_NAME_MIN, BANK_TRANSFER_RECEIVER_NAME_MAX)
+
+      raise ConfigurationError, "'#{field}' must be #{BANK_TRANSFER_RECEIVER_NAME_MIN}-#{BANK_TRANSFER_RECEIVER_NAME_MAX} characters."
+    end
+
+    # A saved recipient nickname: a String of at most 64 characters, trimmed ('' is kept).
+    def self.nickname!(value)
+      return value.strip if value.is_a?(String) && value.strip.length <= BANK_TRANSFER_RECIPIENT_NICKNAME_MAX
+
+      raise ConfigurationError, "'nickname' must be a string of at most #{BANK_TRANSFER_RECIPIENT_NICKNAME_MAX} characters."
+    end
+
+    # saveRecipient: a Hash with an optional nickname; sent as {} or { 'nickname' => ... }.
+    def self.save_recipient!(value)
+      unless value.is_a?(Hash) && value.keys.all? { |key| key.to_s == 'nickname' }
+        raise ConfigurationError, "'saveRecipient' must be a Hash with an optional nickname."
+      end
+
+      nickname = value.find { |key, _| key.to_s == 'nickname' }&.last
+      nickname.nil? || nickname == '' ? {} : { 'nickname' => nickname!(nickname) }
     end
 
     def self.check_description!(value)
@@ -297,8 +413,9 @@ module Lunixi
       RouteResponse.page(@client.request(route['method'], route['path'], query: query))
     end
 
-    def post(name, body)
-      RouteResponse.unwrap(@client.request('POST', BANK_TRANSFER_ROUTES.fetch(name)['path'], body: body))
+    def post(name, body, params: {})
+      route = BANK_TRANSFER_ROUTES.fetch(name)
+      RouteResponse.unwrap(@client.request(route['method'], RouteRequest.path!(route['path'], params), body: body))
     end
 
     # 1 + max_retries attempts with the same key and body; a network error or a 5xx is retried, anything

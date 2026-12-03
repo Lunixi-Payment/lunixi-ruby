@@ -71,6 +71,12 @@ module Lunixi
     end
 
     # Card only. true charges with 3D Secure: the response carries a REDIRECT action.
+    # Attach the buyer-approved amount from query_card_rewards.
+    def with_card_reward_selection(selection_id, amount_minor)
+      @payload['cardRewardSelection'] = { 'selectionId' => text(selection_id, 'selectionId'), 'amountMinor' => Money.minor(amount_minor) }
+      self
+    end
+
     def with_force3d(value)
       @payload['force3D'] = boolean(value, 'force3D')
       self
@@ -123,6 +129,15 @@ module Lunixi
       assign('metadata', value)
     end
 
+    # Pins the payment to a provider and/or one of your connections ({ providerCode:, credentialId:,
+    # mode: }, RoutingPinMode). Card: STRICT uses only the target (422 payment.routing.pin_not_eligible
+    # when it cannot take the payment, nothing is charged); PREFER (default) falls back to normal
+    # routing. Other methods: the block's providerCode stays strict and must equal routing.providerCode
+    # when both are given; mode applies to the connection choice. Not for BANK_TRANSFER.
+    def with_routing(value)
+      assign('routing', RoutingPin.pin!(value))
+    end
+
     def with_basket_items(items)
       raise ConfigurationError, 'basketItems must be an array of objects' unless items.is_a?(Array)
 
@@ -150,12 +165,18 @@ module Lunixi
     # string-keyed copy: known fields only, the chosen method's block and no other, card fields only
     # with CARD, block structure, promissory-note plan, shopping-loan basket, no providerCode for
     # BANK_TRANSFER. payments.direct_method_payment also checks the order details (OrderDetails).
-    def self.payload!(body)
+    def self.payload!(body) # rubocop:disable Metrics/AbcSize,Metrics/CyclomaticComplexity,Metrics/PerceivedComplexity -- one check per gateway rule, in gateway order
       raise ConfigurationError, 'A direct method payment needs a body; use DirectMethodPaymentRequest to build it' unless body.is_a?(Hash)
 
       data = JSON.parse(JsonBody.dump(body))
       raise ConfigurationError, 'Removed amount field; use amount in integer minor units' if %w[price paidPrice].any? { |key| data.key?(key) }
 
+      if data.key?('cardRewardSelection')
+        selection = data['cardRewardSelection']
+        raise ConfigurationError, 'Invalid reward selection' unless selection.is_a?(Hash) && selection['selectionId'].is_a?(String)
+
+        Money.minor(selection['amountMinor'])
+      end
       unknown = data.keys - DIRECT_METHOD_PAYMENT_FIELDS
       raise ConfigurationError, "Unknown direct method payment field(s): #{unknown.join(', ')}" unless unknown.empty?
 
@@ -172,7 +193,8 @@ module Lunixi
       %w[preauth force3D].each do |field|
         raise ConfigurationError, "#{field} must be a JSON boolean" if data.key?(field) && ![true, false].include?(data[field])
       end
-      data
+      own = method == PaymentMethod::CARD ? nil : data[block_name]
+      RoutingPin.field!(data, payment_method: method, block_provider_code: own.is_a?(Hash) ? own['providerCode'] : nil)
     end
 
     # Block name of a method other than card; a method without a block cannot be paid here yet.

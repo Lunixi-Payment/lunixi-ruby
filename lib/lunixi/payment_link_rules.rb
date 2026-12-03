@@ -6,7 +6,7 @@ module Lunixi
   # Local checks of the payment-link bodies (list filters: PaymentLinkFilters; image uploads:
   # PaymentLinkImageRules).
   module PaymentLinkRules
-    CREATE_FIELDS = (['environment'] + PAYMENT_LINK_SPEC_FIELDS).freeze
+    CREATE_FIELDS = (PAYMENT_LINK_CREATE_ONLY_FIELDS + PAYMENT_LINK_SPEC_FIELDS).freeze
     UPDATE_FIELDS = PAYMENT_LINK_SPEC_FIELDS
     TIME_FIELDS = %w[startsAt expiresAt eventAt].freeze
     LINK_ACTIONS = %w[pause resume deactivate].freeze
@@ -18,6 +18,7 @@ module Lunixi
     def create_body!(body)
       data = root!(body, 'Payment link request')
       known!(data, CREATE_FIELDS, 'create')
+      checkout_routing!(data)
       times(data)
     end
 
@@ -30,7 +31,18 @@ module Lunixi
       raise ConfigurationError, "'#{fixed}' is fixed when a payment link is created and cannot be updated; create a new link instead" if fixed
 
       known!(data, UPDATE_FIELDS, 'update')
+      checkout_routing!(data)
       times(data)
+    end
+
+    # checkout.routing, when given, is a routing pin (routing is not a top-level link field). The pin
+    # must be in the link's environment (otherwise 400 payment.routing.pin_mismatch, details.mismatch
+    # ENVIRONMENT); a target in maintenance or inactive does not stop the link (a STRICT pin is checked
+    # when the buyer pays).
+    def checkout_routing!(data)
+      return unless data['checkout'].is_a?(Hash)
+
+      data['checkout'] = RoutingPin.field!(data['checkout'].transform_keys(&:to_s), 'checkout.routing')
     end
 
     # pause / resume / deactivate body: expectedRowVersion (optional) and reason.

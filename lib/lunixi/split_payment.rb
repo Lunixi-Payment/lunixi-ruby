@@ -11,7 +11,8 @@ module Lunixi
                             buyer billingAddress shippingAddress basketItems].freeze
 
   # Fields of one split leg.
-  SPLIT_PAYMENT_LEG_FIELDS = (%w[paymentMethod cardToken amount force3D installment installmentQuoteToken] + SPLIT_LEG_BLOCK_FIELDS).freeze
+  SPLIT_PAYMENT_LEG_FIELDS = (%w[paymentMethod cardToken card cardRewardSelection amount force3D installment installmentQuoteToken
+                                 routing] + SPLIT_LEG_BLOCK_FIELDS).freeze
 
   # Filters of payments.list_splits (GET /payments/split).
   LIST_SPLIT_PAYMENTS_FILTERS = %w[status currency createdFrom createdTo orderId ownerRef limit after].freeze
@@ -77,9 +78,23 @@ module Lunixi
         block = SPLIT_LEG_BLOCK_FIELDS.find { |field| !leg[field].nil? }
         raise ConfigurationError, "#{path} is a card leg and cannot carry the '#{block}' block" if block
 
+        if leg.key?('cardRewardSelection')
+          value = leg['cardRewardSelection']
+          unless value.is_a?(Hash) && value.keys.sort == %w[amountMinor
+                                                            selectionId] && value['selectionId'].is_a?(String) && value['selectionId'].length == 36 &&
+                 leg['card'].is_a?(Hash) && leg['card']['cardNumber'] && !leg['cardToken'] && leg['force3D'] != true
+            raise ConfigurationError, "#{path}: reward selection requires a new-card 2D sale"
+          end
+
+          Money.minor(value['amountMinor'], positive: true)
+        end
+        RoutingPin.field!(leg, "#{path}.routing", payment_method: PaymentMethod::CARD)
         return
       end
-      method_leg!(leg, path, MethodFields.normalize_payment_method(method))
+      code = MethodFields.normalize_payment_method(method)
+      method_leg!(leg, path, code)
+      block = leg[MethodFields.block_name_of(code)]
+      RoutingPin.field!(leg, "#{path}.routing", payment_method: code, block_provider_code: block['providerCode'])
     end
 
     # Query of GET /payments/split; status and currency may be a value or a list (repeated parameters).

@@ -24,7 +24,9 @@ module Lunixi
 
     # Create a link. The idempotency key is required: the same key with the same body returns the stored
     # link with replayed: true; the same key with another body is 409 payment_link.idempotency.conflict.
-    # Only PAYMENT_LINK_SPEC_FIELDS and environment are accepted; amounts are minor-unit strings.
+    # Only PAYMENT_LINK_SPEC_FIELDS and PAYMENT_LINK_CREATE_ONLY_FIELDS are accepted; amounts are
+    # minor-unit strings. checkout.routing pins every payment of the link (create and update; a
+    # connection in another environment than the link is refused with 400).
     def create(body, idempotency_key: nil)
       client.request('POST', BASE, body: PaymentLinkRules.create_body!(body), idempotency_key: Client.idempotency_key!(idempotency_key))
     end
