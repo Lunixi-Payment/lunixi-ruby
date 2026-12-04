@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.4.1 — 2026-12-04
+
+- Development dependencies: `rack` 3.2.9 (3.2.8 has advisories GHSA-58mf-c3jj-277p and CVE-2026-142594). The gem itself is unchanged.
+
 ## 2.4.0 — 2026-12-04
 
 - Bank accounts: provider choice and feature status. `list_banks` items carry `providers` — `{ providerCode, displayName, kind?, capabilities, onboardingMode?, recommended }`, the recommended provider first, empty for a `COMING_SOON` bank; the bank's `capabilities` are still those of the recommended provider. `list_connections` / `get_connection` carry `providerCode`, `providerDisplayName` and `capabilityStatus` (`{ capability, status, reason?, since? }` per feature); `capabilities` now lists only the `ENABLED` features. New values `Lunixi::BankProviderKind` (`BANK_DIRECT`, `AGGREGATOR`, `SIMULATOR`), `BankOnboardingMode` (`MANUAL`, `API`), `BankCapabilityStatus` (`ENABLED`, `DISABLED`, `SETUP_REQUIRED`, `BANK_DENIED`, `UNAVAILABLE`), `BankCapabilityStatusReason` (`merchant_disabled`, `credential_fields`, `signing_certificate`, `provider_denied`, `not_supported_by_provider`) and `BankConnectionStatusReason::PROVIDER_MIGRATED` (`provider_migrated`, the previous connection after a provider change); unknown values are passed through. `POS_ACQUIRING` can now be turned off like every feature but `ACCOUNT_LIST`.
