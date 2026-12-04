@@ -12,7 +12,7 @@ module Lunixi
   end
 
   # Reads product webhooks through the signature check, never around it. Not a public API; use
-  # BankConnectWebhook, BankTransferWebhook, BankPosWebhook or InsuranceWebhook.
+  # BankConnectWebhook, BankTransferWebhook, BankPosWebhook, BankConnectionWebhook or InsuranceWebhook.
   module ProductWebhook
     module_function
 
@@ -95,6 +95,32 @@ module Lunixi
 
     def from_event(verified_event)
       ProductWebhook.read(verified_event, FIELDS, 'bank POS')
+    end
+  end
+
+  # bank_connection.provider_changed (BankConnectionEvents): a connection was moved to another provider;
+  # data holds BANK_CONNECTION_PROVIDER_CHANGED_FIELDS. previousConnectionId is now DISCONNECTED
+  # (statusReasonCode provider_migrated); accountLinks maps each matched account of the previous
+  # connection to the new one ({ 'fromAccountId', 'toAccountId', 'matchedBy' }) — move stored account ids
+  # with it.
+  module BankConnectionWebhook
+    FIELDS = BankConnectionEvents::ALL.to_h { |type| [type, BANK_CONNECTION_PROVIDER_CHANGED_FIELDS] }.freeze
+
+    module_function
+
+    def parse(raw_body, headers, secret_or_verifier, tolerance: 300)
+      ProductWebhook.parse(raw_body, headers, secret_or_verifier, FIELDS, 'bank connection', tolerance)
+    end
+
+    def from_event(verified_event)
+      ProductWebhook.read(verified_event, FIELDS, 'bank connection')
+    end
+
+    # The accountLinks of a parsed event as an Array of Hashes (empty when absent or null; entries that
+    # are not objects are skipped).
+    def account_links(event)
+      links = event['accountLinks']
+      links.is_a?(Array) ? links.grep(Hash) : []
     end
   end
 

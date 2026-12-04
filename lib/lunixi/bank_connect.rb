@@ -35,7 +35,11 @@ module Lunixi
       @pos_accounts = BankConnectPosAccounts.new(client)
     end
 
-    # The bank catalogue: whether each bank can be connected and what is read from it.
+    # The bank catalogue: whether each bank can be connected and what is read from it. Each bank's
+    # providers lists the providers it can be connected through (providerCode, displayName, kind
+    # BankProviderKind, capabilities, onboardingMode BankOnboardingMode, recommended), the recommended one
+    # first; empty for a COMING_SOON bank. The bank's capabilities are those of the recommended provider.
+    # The provider is chosen in the Lunixi dashboard.
     def list_banks(**filters)
       page('/banks', 'listBanks', filters)
     end
@@ -44,7 +48,11 @@ module Lunixi
       RouteResponse.each_item(filters, block) { |query| list_banks(**query) }
     end
 
-    # Your bank connections, newest first. status takes one value or an Array.
+    # Your bank connections, newest first. status takes one value or an Array. A connection carries its
+    # provider (providerCode, providerDisplayName), capabilities (only the ENABLED features) and
+    # capabilityStatus — { capability, status, reason?, since? } per feature (BankCapabilityStatus,
+    # BankCapabilityStatusReason). Changing the provider and turning features on or off happen in the
+    # Lunixi dashboard only.
     def list_connections(**filters)
       page('/connections', 'listConnections', filters)
     end
@@ -132,7 +140,8 @@ module Lunixi
   #
   # Every route, reads included, is signed and needs bank-connect:transfer; the key must have an IP
   # allowlist and the request must come from a listed IP (403 bank_connect.auth.ip_allowlist_required /
-  # ip_not_allowed). With an API key there is no e-mail code: create answers SUBMITTED and the transfer
+  # ip_not_allowed); when the feature is turned off on the connection (capabilityStatus) the call is 409
+  # bank_connect.capability.disabled (details.capability). With an API key there is no e-mail code: create answers SUBMITTED and the transfer
   # is queued for the bank. Follow it with get or the bank_transfer.* webhooks. The rail (own account,
   # same bank, FAST or EFT) is set when the transfer is created; preview shows it beforehand. Lunixi does
   # not check the balance.
@@ -255,7 +264,8 @@ module Lunixi
   end
 
   # bank_connect.fx: currency exchange between two active accounts of one connection in different
-  # currencies (/api/v1/bank-connect/fx). Same scope and IP allowlist rule as transfers.
+  # currencies (/api/v1/bank-connect/fx). Same scope and IP allowlist rule as transfers; 409
+  # bank_connect.capability.disabled when FX_EXCHANGE is turned off on the connection.
   #
   # Flow: list_rates (optional), create_quote, then create_order with the quote id before
   # quote.expiresAt (the bank sets the validity; see validForSeconds). The order is SUBMITTED and queued;

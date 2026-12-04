@@ -58,9 +58,13 @@ module Lunixi
     ALL = [AVAILABLE, COMING_SOON].freeze
   end
 
-  # What a bank or a connection offers. OUTGOING_TRANSFER and FX_EXCHANGE open bank_connect.transfers and
-  # bank_connect.fx. POS_ACQUIRING: the bank's merchant (POS) records are read (bank_connect.pos_accounts);
-  # it cannot be turned off.
+  # What a bank, a provider or a connection offers. A bank's capabilities are those of its recommended
+  # provider; a connection's capabilities list only the ENABLED features (see capabilityStatus and
+  # BankCapabilityStatus). OUTGOING_TRANSFER and FX_EXCHANGE open bank_connect.transfers and
+  # bank_connect.fx. POS_ACQUIRING: the bank's merchant (POS) records are read (bank_connect.pos_accounts).
+  # Every feature but ACCOUNT_LIST, POS_ACQUIRING included, can be turned on and off in the Lunixi
+  # dashboard; a call that needs a feature turned off is 409 bank_connect.capability.disabled
+  # (details.capability).
   module BankCapability
     ACCOUNT_LIST = 'ACCOUNT_LIST'
     BALANCE = 'BALANCE'
@@ -76,6 +80,71 @@ module Lunixi
     QUEUED = 'QUEUED'
     SCHEDULED = 'SCHEDULED'
     ALL = [QUEUED, SCHEDULED].freeze
+  end
+
+  # Kind of a bank's provider (providers[].kind of list_banks); unknown values are kept. BANK_DIRECT: the
+  # bank's own channel. AGGREGATOR: a service that connects several banks. SIMULATOR: the test bank.
+  module BankProviderKind
+    BANK_DIRECT = 'BANK_DIRECT'
+    AGGREGATOR = 'AGGREGATOR'
+    SIMULATOR = 'SIMULATOR'
+    ALL = [BANK_DIRECT, AGGREGATOR, SIMULATOR].freeze
+  end
+
+  # How a provider is set up (providers[].onboardingMode); unknown values are kept. MANUAL: through the
+  # bank's own process (branch or bank application). API: set up online.
+  module BankOnboardingMode
+    MANUAL = 'MANUAL'
+    API = 'API'
+    ALL = [MANUAL, API].freeze
+  end
+
+  # Status of one feature of a connection (capabilityStatus[].status); unknown values are kept.
+  # ENABLED: in use (only these are in capabilities). DISABLED: turned off in the dashboard.
+  # SETUP_REQUIRED: credentials or a signing certificate for it are missing. BANK_DENIED: the bank did not
+  # authorise it; the other features keep working. UNAVAILABLE: the connection's provider does not offer it.
+  module BankCapabilityStatus
+    ENABLED = 'ENABLED'
+    DISABLED = 'DISABLED'
+    SETUP_REQUIRED = 'SETUP_REQUIRED'
+    BANK_DENIED = 'BANK_DENIED'
+    UNAVAILABLE = 'UNAVAILABLE'
+    ALL = [ENABLED, DISABLED, SETUP_REQUIRED, BANK_DENIED, UNAVAILABLE].freeze
+  end
+
+  # Why a feature is not ENABLED (capabilityStatus[].reason); unknown values are kept.
+  module BankCapabilityStatusReason
+    MERCHANT_DISABLED = 'merchant_disabled'
+    CREDENTIAL_FIELDS = 'credential_fields'
+    SIGNING_CERTIFICATE = 'signing_certificate'
+    PROVIDER_DENIED = 'provider_denied'
+    NOT_SUPPORTED_BY_PROVIDER = 'not_supported_by_provider'
+    ALL = [MERCHANT_DISABLED, CREDENTIAL_FIELDS, SIGNING_CERTIFICATE, PROVIDER_DENIED, NOT_SUPPORTED_BY_PROVIDER].freeze
+  end
+
+  # Codes of a connection's statusReasonCode; other codes may appear and are kept. PROVIDER_MIGRATED: the
+  # connection was moved to another provider and is DISCONNECTED; the new connection is announced by the
+  # bank_connection.provider_changed webhook.
+  module BankConnectionStatusReason
+    PROVIDER_MIGRATED = 'provider_migrated'
+  end
+
+  # How an account of the previous connection was matched to the new one after a provider change
+  # (accountLinks[].matchedBy of bank_connection.provider_changed); unknown values are kept.
+  module BankAccountLinkMatchedBy
+    IBAN = 'IBAN'
+    ACCOUNT_NUMBER = 'ACCOUNT_NUMBER'
+    ALL = [IBAN, ACCOUNT_NUMBER].freeze
+  end
+
+  # Bank connection webhook events (subscription bank_connection.*). PROVIDER_CHANGED: a connection was
+  # moved to another provider (chosen in the dashboard); the previous connection is DISCONNECTED
+  # (provider_migrated) and its accounts are matched to the new connection's accounts. Once per move.
+  # Read it with Lunixi::BankConnectionWebhook.parse; data holds BANK_CONNECTION_PROVIDER_CHANGED_FIELDS.
+  module BankConnectionEvents
+    PROVIDER_CHANGED = 'bank_connection.provider_changed'
+    PATTERN = 'bank_connection.*'
+    ALL = [PROVIDER_CHANGED].freeze
   end
 
   # Bank-account webhook events (subscription bank_account.*). TRANSACTION_RECEIVED: a new transaction
@@ -319,6 +388,10 @@ module Lunixi
     transferId connectionId accountId bankEftCode bankName status rail amountMinor currency receiverIbanMasked receiverNameMasked
     paymentPurpose description failureCode idempotencyKey createdAt completedAt failedAt returnedAt
   ].freeze
+  # data fields of the bank_connection.provider_changed webhook (a field without a value is nil).
+  # accountLinks: [{ fromAccountId, toAccountId, matchedBy }], matchedBy BankAccountLinkMatchedBy.
+  BANK_CONNECTION_PROVIDER_CHANGED_FIELDS = %w[previousConnectionId connectionId bankEftCode bankName previousProviderCode providerCode
+                                               providerDisplayName status accountLinks changedAt].freeze
   # data fields of the bank_pos.day_closed webhook (amounts are minor-unit strings, counts integers).
   BANK_POS_DAY_CLOSED_FIELDS = %w[
     acquiringAccountId connectionId bankEftCode bankName merchantNumber businessDate saleCount saleAmountMinor refundCount

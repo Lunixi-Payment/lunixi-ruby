@@ -312,6 +312,55 @@ class BankConnectTest < Minitest::Test # rubocop:disable Metrics/ClassLength -- 
     assert_raises(Lunixi::WebhookError) { Lunixi::BankTransferWebhook.parse(body, headers, verifier) }
   end
 
+  def test_provider_changed_webhook
+    data = { previousConnectionId: 'conn_old', connectionId: 'conn_new', bankEftCode: '0134', bankName: 'Test Bank',
+             previousProviderCode: 'AGGREGATOR_A', providerCode: 'BANK_A', providerDisplayName: nil, status: 'ACTIVE',
+             accountLinks: [{ fromAccountId: ACCOUNT, toAccountId: OTHER_ACCOUNT, matchedBy: 'IBAN' }, 'not-a-link'],
+             changedAt: '2026-12-04T10:00:00.000Z', extra: 'dropped' }
+    body, headers = signed_webhook({ id: 'evt_1', type: Lunixi::BankConnectionEvents::PROVIDER_CHANGED, data: data }, SECRET)
+    event = Lunixi::BankConnectionWebhook.parse(body, headers, verifier)
+    assert_equal 'bank_connection.provider_changed', event.type
+    assert_equal %w[conn_old conn_new AGGREGATOR_A BANK_A], event.data.values_at('previousConnectionId', 'connectionId', 'previousProviderCode',
+                                                                                 'providerCode')
+    assert_nil event['providerDisplayName']
+    refute event.data.key?('extra')
+    assert_equal Lunixi::BANK_CONNECTION_PROVIDER_CHANGED_FIELDS, event.data.keys
+    assert_equal [{ 'fromAccountId' => ACCOUNT, 'toAccountId' => OTHER_ACCOUNT, 'matchedBy' => 'IBAN' }],
+                 Lunixi::BankConnectionWebhook.account_links(event)
+    assert_raises(Lunixi::WebhookError) { Lunixi::BankPosWebhook.parse(body, headers, verifier) }
+    body, headers = signed_webhook({ id: 'evt_2', type: Lunixi::BankPosEvents::DAY_CLOSED, data: {} }, SECRET)
+    assert_raises(Lunixi::WebhookError) { Lunixi::BankConnectionWebhook.parse(body, headers, verifier) }
+  end
+
+  def test_provider_changed_webhook_without_links
+    body, headers = signed_webhook({ id: 'evt_1', type: Lunixi::BankConnectionEvents::PROVIDER_CHANGED, data: { accountLinks: nil } }, SECRET)
+    assert_equal [], Lunixi::BankConnectionWebhook.account_links(Lunixi::BankConnectionWebhook.parse(body, headers, verifier))
+  end
+
+  def test_provider_choice_values
+    assert_equal 'bank_connection.*', Lunixi::BankConnectionEvents::PATTERN
+    assert_equal ['bank_connection.provider_changed'], Lunixi::BankConnectionEvents::ALL
+    assert_equal %w[BANK_DIRECT AGGREGATOR SIMULATOR], Lunixi::BankProviderKind::ALL
+    assert_equal %w[MANUAL API], Lunixi::BankOnboardingMode::ALL
+    assert_equal %w[ENABLED DISABLED SETUP_REQUIRED BANK_DENIED UNAVAILABLE], Lunixi::BankCapabilityStatus::ALL
+    assert_equal %w[merchant_disabled credential_fields signing_certificate provider_denied not_supported_by_provider],
+                 Lunixi::BankCapabilityStatusReason::ALL
+    assert_equal 'provider_migrated', Lunixi::BankConnectionStatusReason::PROVIDER_MIGRATED
+    assert_equal %w[IBAN ACCOUNT_NUMBER], Lunixi::BankAccountLinkMatchedBy::ALL
+  end
+
+  def test_connection_provider_fields_pass_through
+    connection = { 'connectionId' => 'conn_1', 'status' => 'ACTIVE', 'providerCode' => 'BANK_A', 'providerDisplayName' => 'Bank A',
+                   'capabilities' => %w[ACCOUNT_LIST],
+                   'capabilityStatus' => [{ 'capability' => 'POS_ACQUIRING', 'status' => 'DISABLED', 'reason' => 'merchant_disabled' },
+                                          { 'capability' => 'FX_EXCHANGE', 'status' => 'SOMETHING_NEW' }] }
+    transport = RecordingTransport.new { response(200, { 'data' => connection }) }
+    answer = client(transport: transport).bank_connect.get_connection('conn_1')
+    assert_equal 'BANK_A', answer['providerCode']
+    assert_equal Lunixi::BankCapabilityStatusReason::MERCHANT_DISABLED, answer['capabilityStatus'][0]['reason']
+    assert_equal 'SOMETHING_NEW', answer['capabilityStatus'][1]['status']
+  end
+
   private
 
   def verifier
