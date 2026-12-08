@@ -5,7 +5,8 @@ require_relative 'test_helper'
 # Every required operation of the shared SDK catalog (contracts/products at the repository root) is a
 # method of the Ruby client. Names that differ on purpose come from contracts/sdk-names.json. The
 # catalog is not shipped with the published gem repository; the test is skipped there.
-class ParityTest < Minitest::Test
+# The catalog-to-constant table grows with every product; its length is data, not logic.
+class ParityTest < Minitest::Test # rubocop:disable Metrics/ClassLength
   REPO = File.expand_path('../..', __dir__)
   PRODUCTS = %w[payments fraud payment-links reference physical-pos wallet bank-connect sanction insurance subscriptions kyc identity
                 marketplace].freeze

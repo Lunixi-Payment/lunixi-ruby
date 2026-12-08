@@ -154,9 +154,7 @@ module Lunixi
       out = {}
       tool_name = text!(context['toolName'], 'context.toolName', pattern: TOOL_NAME)
       out['toolName'] = tool_name unless tool_name.nil?
-      if given?(context['productContext'])
-        out['productContext'] = one_of!(context['productContext'], 'context.productContext', IDENTITY_AGENT_PRODUCT_CONTEXTS)
-      end
+      out['productContext'] = one_of!(context['productContext'], 'context.productContext', IDENTITY_AGENT_PRODUCT_CONTEXTS) if given?(context['productContext'])
       recipient_ref = reference!(context['recipientRef'], 'context.recipientRef')
       out['recipientRef'] = recipient_ref unless recipient_ref.nil?
       out.empty? ? nil : out

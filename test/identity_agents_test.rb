@@ -58,8 +58,8 @@ class IdentityAgentsTest < Minitest::Test
     api_calls(@transport)
   end
 
-  def assert_refused(fragment, &block)
-    error = assert_raises(Lunixi::ConfigurationError, &block)
+  def assert_refused(fragment, &)
+    error = assert_raises(Lunixi::ConfigurationError, &)
     assert_includes error.message, fragment
   end
 
