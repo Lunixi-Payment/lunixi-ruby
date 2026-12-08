@@ -64,4 +64,57 @@ module Lunixi
   NAMED_LIST_LIMITS = { 'listsPerMerchant' => 200, 'itemsPerList' => 100_000, 'itemsPerCall' => 5000,
                         'labelLength' => 120, 'descriptionLength' => 500, 'noteLength' => 200, 'valueLength' => 256,
                         'pageSizeMax' => 500 }.freeze
+
+  # History import: wire values of /api/v1/fraud/history-imports. A job imports up to 13 months of past events,
+  # outcome labels, block / trusted list entries and declared customer profiles, in batches.
+  HISTORY_IMPORT_KINDS = %w[events labels list_entries customer_profiles].freeze
+  HISTORY_IMPORT_STATUSES = %w[OPEN SEALED REBUILDING DONE FAILED CANCELLED ROLLED_BACK].freeze
+  # label of an outcome label row, and listType of a list entry row.
+  HISTORY_IMPORT_LABEL_OUTCOMES = %w[fraud legit loss_non_fraud].freeze
+  HISTORY_IMPORT_LIST_TYPES = %w[block trusted].freeze
+  HISTORY_IMPORT_CREATE_FIELDS = %w[rangeFrom cutoverAt kinds label].freeze
+  HISTORY_IMPORT_LABEL_FIELDS = %w[eventId paymentId label labeledAt reasonCode].freeze
+  HISTORY_IMPORT_LIST_ENTRY_FIELDS = %w[ref listType dataType value description expiresAt].freeze
+  HISTORY_IMPORT_CUSTOMER_PROFILE_FIELDS = %w[ref customerId declaredMonthlyIncome expectedMonthlyVolume declaredAt].freeze
+  # ISO-8601 with an explicit offset (Z or ±hh:mm); a timestamp without one is rejected.
+  HISTORY_IMPORT_TIMESTAMP_PATTERN = /\A\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,9})?)?(?:Z|[+-]\d{2}:?\d{2})\z/i
+  HISTORY_IMPORT_LIMITS = { 'eventsPerBatch' => 500, 'labelsPerBatch' => 1000, 'listEntriesPerBatch' => 1000,
+                            'customerProfilesPerBatch' => 1000, 'maxDepthMonths' => 13, 'labelLength' => 120,
+                            'batchSeqMax' => 2_147_483_647, 'listPageSizeMax' => 100, 'rejectionsPageSizeMax' => 500 }.freeze
+
+  # warnings of a fraud decision (data['warnings'] of evaluate): request fields that were missing and the check
+  # family that is weaker without each. Informational only; new codes and families may be added.
+  FRAUD_DECISION_WARNING_CODES = %w[field_missing].freeze
+  FRAUD_DECISION_WARNING_AFFECTS = %w[customer_history amount_rules outcome_labels device_signals network_signals card_signals
+                                      payee_history].freeze
+
+  # Card-present (physical POS): terminal, store, cashier and card-reading details sent with the decision request in
+  # pointOfSale (with channel card_present) and flat on an ingested event. Every field is optional. A value outside a
+  # dictionary is dropped from a decision request (the decision still runs) and is a 400 at event ingest. There is
+  # no field for a card number, track data, PIN or CVV: identify the card with payment.cardFingerprint.
+  CARD_PRESENT_CHANNEL = 'card_present'
+  POS_OPERATION_KINDS = %w[pos_sale pos_preauth pos_preauth_close pos_void pos_refund pos_unmatched_refund].freeze
+  POS_PAYMENT_INSTRUMENTS = %w[card meal_card gift_card city_card qr wallet cash bank_transfer other].freeze
+  POS_ENTRY_MODES = %w[chip contactless swipe manual qr other].freeze
+  POS_CARDHOLDER_VERIFICATIONS = %w[pin signature consumer_device none].freeze
+  POS_CARD_TYPES = %w[credit debit prepaid].freeze
+  # Terminal and cashier events at event ingest; not money movements.
+  POS_TERMINAL_EVENT_TYPES = %w[terminal_relocated terminal_bank_list_changed terminal_software_changed terminal_went_offline
+                                terminal_came_online terminal_paired terminal_pairing_rejected terminal_key_rotated].freeze
+  POS_CASHIER_EVENT_TYPES = %w[cashier_login_failed cashier_locked].freeze
+  # The bank's end-of-day versus your system; needs settlement.bankCount or settlement.bankAmount.
+  POS_SETTLEMENT_EVENT_TYPE = 'settlement_reported'
+  POS_CONTEXT_EVENT_TYPES = (POS_TERMINAL_EVENT_TYPES + POS_CASHIER_EVENT_TYPES + [POS_SETTLEMENT_EVENT_TYPE]).freeze
+  POINT_OF_SALE_FIELDS = %w[terminalId terminalLocation storeId registerId cashierId timezone paymentInstrument entryMode
+                            cardholderVerification offlineApproved fallbackUsed cardType cardDomestic terminalSoftwareVersion
+                            original].freeze
+  POINT_OF_SALE_LOCATION_FIELDS = %w[country city district].freeze
+  # The original transaction of a refund, void or pre-authorization close.
+  POINT_OF_SALE_ORIGINAL_FIELDS = %w[paymentId transactionRef occurredAt amount currency terminalId storeId cashierId
+                                     cardFingerprint].freeze
+  # Card-present fields that sit flat on an ingested event.
+  POS_EVENT_FIELDS = %w[terminalCountry terminalCity terminalDistrict terminalTimezone terminalSoftwareVersion storeId registerId
+                        cashierId paymentInstrument entryMode cardholderVerification offlineApproved fallbackUsed cardType
+                        cardDomestic cardCountry original settlement].freeze
+  POS_SETTLEMENT_FIELDS = %w[businessDate bankCount bankAmount systemCount systemAmount currency].freeze
 end

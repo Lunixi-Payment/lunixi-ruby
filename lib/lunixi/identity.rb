@@ -13,12 +13,13 @@ module Lunixi
   # list_sessions returns a Lunixi::ListPage.
   #
   # agents (Lunixi::IdentityAgents) verifies an agent that called your API or MCP tool without a browser;
-  # agent_mandates (Lunixi::IdentityAgentMandates) records what a user allowed an agent to do. Both accept
-  # an API key only.
+  # agent_mandates (Lunixi::IdentityAgentMandates) records what a user allowed an agent to do;
+  # agent_confirmation_keys (Lunixi::IdentityAgentConfirmationKeys) registers the user's passkey for
+  # confirming a mandate or a held amount. All three accept an API key only.
   class Identity
     NESTED_FIELDS = %w[customer device session source account metadata].freeze
 
-    attr_reader :agents, :agent_mandates
+    attr_reader :agents, :agent_mandates, :agent_confirmation_keys
 
     # True when the device of an account_links answer is shared by at least threshold accounts, counting
     # the current one (linkedAccounts excludes it). With the default 2, a second account on the device
@@ -40,6 +41,7 @@ module Lunixi
       @routes = RouteTable.new(client, IDENTITY_ROUTES)
       @agents = IdentityAgents.new(@routes)
       @agent_mandates = IdentityAgentMandates.new(@routes)
+      @agent_confirmation_keys = IdentityAgentConfirmationKeys.new(@routes)
     end
 
     # Synchronous analysis: { subjectType?, subjectId?, productContext?, integrationMode?, customer?,

@@ -13,7 +13,7 @@ class IdentityTest < Minitest::Test
   def test_routes_are_bearer_only
     Lunixi::IDENTITY_ROUTES.each do |name, route|
       refute route['stepUp'], name
-      assert_match %r{\A/api/v1/identity/(?:live-sessions|agents/|agent-mandates)}, route['path'], name
+      assert_match %r{\A/api/v1/identity/(?:live-sessions|agents/|agent-mandates|agent-confirmation-keys)}, route['path'], name
     end
   end
 

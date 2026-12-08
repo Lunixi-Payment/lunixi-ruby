@@ -5,10 +5,12 @@ module Lunixi
     FIELDS = %w[integrationMode productContext transactionRef channel surface stage operationKind authModeRequested
                 authModeApplied subMerchantRef subjectType subjectId paymentRail transferDirection merchantGroupIds
                 paymentId payment bankTransfer cryptoTransfer walletOperation billPayment loanApplication payout
-                customer device session merchant mobileApp telemetry metadata identitySnapshot identityAssertion].freeze
+                pointOfSale customer device session merchant mobileApp telemetry metadata identitySnapshot
+                identityAssertion].freeze
 
-    # Transaction event ingest (signed), the persisted decision log, UK APP reimbursement claims and named lists.
-    attr_reader :events, :decisions, :uk_claims, :named_lists
+    # Transaction event ingest (signed), the persisted decision log, UK APP reimbursement claims, named lists and
+    # history import.
+    attr_reader :events, :decisions, :uk_claims, :named_lists, :history_imports
 
     def initialize(client)
       @client = client
@@ -16,6 +18,7 @@ module Lunixi
       @decisions = FraudDecisions.new(client)
       @uk_claims = FraudUkClaims.new(client)
       @named_lists = FraudNamedLists.new(client)
+      @history_imports = FraudHistoryImports.new(client)
     end
 
     # Evaluate the documented fraud DTO; tenant identity comes from credentials.
@@ -25,12 +28,36 @@ module Lunixi
       data = JSON.parse(JsonBody.dump(body))
       raise ConfigurationError, 'Fraud request contains an unknown root field' unless (data.keys - FIELDS).empty?
 
+      point_of_sale!(data['pointOfSale'])
       @client.request('POST', '/api/v1/fraud/decisions/evaluate', body: data, signed: false)
     end
 
     # Record a signed transaction event with a persisted operation idempotency key; same as events.record.
     def record_event(body, idempotency_key:)
       events.record(body, idempotency_key: idempotency_key)
+    end
+
+    private
+
+    # Card-present details: only the key set is checked. A value outside a dictionary is dropped by the service and
+    # the decision still runs; an unknown key fails here, which also keeps raw card data out of the request.
+    def point_of_sale!(point_of_sale)
+      return if point_of_sale.nil?
+
+      keys!(point_of_sale, 'pointOfSale', POINT_OF_SALE_FIELDS)
+      { 'terminalLocation' => POINT_OF_SALE_LOCATION_FIELDS, 'original' => POINT_OF_SALE_ORIGINAL_FIELDS }.each do |key, allowed|
+        keys!(point_of_sale[key], "pointOfSale.#{key}", allowed) unless point_of_sale[key].nil?
+      end
+    end
+
+    def keys!(value, path, allowed)
+      raise ConfigurationError, "Fraud request field '#{path}' must be an object" unless value.is_a?(Hash)
+
+      unknown = value.keys - allowed
+      return if unknown.empty?
+
+      raise ConfigurationError, "Unknown key(s) in '#{path}': #{unknown.join(', ')}. Never send a card number, track data, " \
+                                'PIN or CVV; identify the card with payment.cardFingerprint'
     end
   end
 

@@ -1,9 +1,14 @@
 # frozen_string_literal: true
 
+require 'base64'
+require 'digest'
+
 module Lunixi
-  # Answer reading of the agent routes. They can answer HTTP 200 with success: false (a mandate that is not
-  # found: code identity.agent_mandate.not_found, meta.statusCode 404); that is raised as an ApiError with
-  # that status and code instead of returning an empty value (Node rejectFailure). Not a public API.
+  # Answer reading of the agent routes. A mandate or reservation that is not found is answered with HTTP 404
+  # (code identity.agent_mandate.not_found or identity.agent_mandate.reservation_not_found), which the
+  # transport raises as an ApiError. An envelope with success: false under HTTP 200 is still tolerated: it is
+  # raised as an ApiError with meta.statusCode and the code instead of returning an empty value (Node
+  # rejectFailure). Not a public API.
   module IdentityAgentResponse
     module_function
 
@@ -27,25 +32,165 @@ module Lunixi
   # The answer is evidence, not an allow / deny decision, and it never starts a payment: your own rule
   # decides. An agent that could not be verified is an answer (agent.classification verification_failed or
   # none), not an error.
+  #
+  # With reserve: true the amount (or count) is held instead of debited: confirm the hold with
+  # commit_reservation once your tool succeeded, give it back with release_reservation when it failed or your
+  # own rule refused. A hold that is neither committed nor released is given back when it expires.
+  #
+  # When you chose an agent policy in the panel, the answer also carries recommendation (allow, deny or
+  # require_confirmation with reason codes). It is advice about the agent's call, not a payment or fraud
+  # decision: Lunixi never acts on it and your own rule still decides.
   class IdentityAgents
+    # The argumentsDigest of a tool call's arguments: "sha256:" + lowercase hex SHA-256 of the canonical JSON
+    # of value (RFC 8785, integers only; Symbol keys count as their String). A Float that is not a whole
+    # number, an integer beyond +-9007199254740991 or another type raises ConfigurationError: pass amounts and
+    # decimals as strings.
+    def self.arguments_digest(value)
+      IdentityArgumentsDigest.digest(value)
+    end
+
+    # The digest of a request body you received, in Content-Digest syntax: "sha-256=:" + base64 of SHA-256
+    # over the body bytes + ":". Send it as agentProof.httpSignature.bodyDigest next to the agent's own
+    # Content-Digest header (contentDigest). A String is hashed as its UTF-8 bytes: a binary (ASCII-8BIT), UTF-8
+    # or US-ASCII String as the bytes it holds, a String in another encoding after conversion to UTF-8. Call it
+    # with the raw body exactly as it arrived, before any JSON parsing. Anything else raises ConfigurationError.
+    def self.content_digest(body)
+      raise ConfigurationError, 'content_digest body must be a String.' unless body.is_a?(String)
+
+      bytes = [Encoding::BINARY, Encoding::UTF_8, Encoding::US_ASCII].include?(body.encoding) ? body.b : body.encode(Encoding::UTF_8).b
+      "sha-256=:#{Base64.strict_encode64(Digest::SHA256.digest(bytes))}:"
+    rescue EncodingError
+      raise ConfigurationError, 'content_digest body cannot be converted to UTF-8.'
+    end
+
     def initialize(routes)
       @routes = routes
     end
 
+    # Same as Lunixi::IdentityAgents.arguments_digest.
+    def arguments_digest(value)
+      self.class.arguments_digest(value)
+    end
+
+    # Same as Lunixi::IdentityAgents.content_digest.
+    def content_digest(body)
+      self.class.content_digest(body)
+    end
+
     # Verifies the agent proof that reached your server and checks (optionally debits) an agent mandate.
     # request: { agentProof: { httpSignature: { signature, signatureInput, signatureAgent, method, authority,
-    # path, query? } } (or none), surface: 'api' | 'mcp', idempotencyKey, mandateId?, amount?, currency?,
-    # subjectRef?, context?: { toolName?, productContext?, recipientRef? }, consume? } (snake_case keys work
-    # too). Only an HTTP message signature is accepted as proof; agentProof.botTrust is refused before
-    # sending. The idempotency key travels in the body: the same key for a retry of the same request returns
-    # the first answer (replayed: true) and the mandate is not debited twice; the same key with another
-    # request is 409 identity.agent_verify.idempotency_conflict.
+    # path, query?, contentDigest?, bodyDigest? } } (or none), surface: 'api' | 'mcp', idempotencyKey, mandateId?,
+    # amount?, currency?,
+    # subjectRef?, context?: { toolName?, productContext?, recipientRef?, accountRef?, lookbackDays?,
+    # instrumentRef?, institutionRef? }, consume?, reserve?, reserveTtlSeconds?, action?, argumentsDigest? }
+    # (snake_case keys work too). mandateId needs amount unless action is given (actions that move no money);
+    # reserve and consume cannot both be true; reserveTtlSeconds (10-900, default 300) only with reserve.
+    # Only an HTTP message signature is accepted as proof; agentProof.botTrust is refused before sending. The
+    # idempotency key travels in the body: the same key for a retry of the same request returns the first
+    # answer (replayed: true) and the mandate is not debited twice; the same key with another request is 409
+    # identity.agent_verify.idempotency_conflict.
     #
-    # Returns { verificationId, snapshotId, surface, agent, mandateConsumption, proof, computedAt, expiresAt,
-    # replayed }. proof.token (the signed evidence) is present only when proof.verifiable is true.
+    # contentDigest is the agent request's Content-Digest header as it arrived (at most 8192 characters);
+    # bodyDigest is the digest you computed over the body you received (content_digest(body); sha-256 or
+    # sha-512, at most 160 characters). The raw body is never sent.
+    #
+    # Returns { verificationId, snapshotId, surface, agent, mandateConsumption, mandateReservation?, action?,
+    # proof, bodyBound, bodyDigestAlgorithm?, recommendation?, computedAt, expiresAt, replayed }.
+    # mandateReservation (only with reserve) carries reservationId and expiresAt when the hold was made.
+    # agent.mandate.userConfirmed is true when the mandate itself was confirmed with the user's passkey when
+    # it was created (the debit or hold reports mandateUserConfirmed); it is not a confirmation of this use.
+    # proof.token (the signed evidence) is present only when proof.verifiable is true. bodyBound is true when
+    # the verified signature covers content-digest and that digest equals your bodyDigest (bodyDigestAlgorithm
+    # then names the algorithm); when it is false agent.reasonCodes may carry one of
+    # IDENTITY_AGENT_CONTENT_DIGEST_REASON_CODES. recommendation ({ decision, reasonCodes, policy, policyVersion,
+    # wouldDecide?, wouldDecideReasonCodes? }) is present only when you chose an agent policy in the panel; a
+    # hold made by this call stays held even when the decision is deny (release it yourself). A replay returns
+    # the recommendation of the first answer.
     def verify(request)
       body = IdentityAgentRequest.verify_body(request)
       IdentityAgentResponse.data!(@routes.call('verifyAgent', body: body))
+    end
+
+    # Confirms a hold made by verify with reserve: true (POST
+    # /api/v1/identity/agents/reservations/:reservationId/commit). request: { amount?, argumentsDigest?,
+    # idempotencyKey, confirmation? }; amount and argumentsDigest must equal those of the hold. confirmation is
+    # the user's passkey assertion for a challenge from create_reservation_confirmation_challenge: { type:
+    # 'webauthn', challengeId, credentialId, clientDataJSON, authenticatorData, signature } (base64url as the
+    # browser returned them). Returns { mandateId, reservationId, outcome, applied, replayed, reservationStatus,
+    # status, consumedTotal, consumedCount, availableTotal, confirmationRequired?, userConfirmed,
+    # confirmationReason? }: a hold that was not committed (expired, released, amount_mismatch,
+    # arguments_mismatch, confirmation_required, confirmation_invalid) is an answer with applied false, not an
+    # error. With confirmation_required (the mandate asks for the user's confirmation and none was sent) or
+    # confirmation_invalid (confirmationReason, one of IDENTITY_AGENT_CONFIRMATION_REASON_CODES) the hold stays
+    # open: ask for a new challenge and commit again. A hold already confirmed with confirm_reservation
+    # needs no assertion. userConfirmed (always present) tells whether a verified user confirmation is recorded
+    # on the hold. A reservation that is not found raises ApiError with status 404 and code
+    # IdentityAgentErrorCode::RESERVATION_NOT_FOUND.
+    def commit_reservation(reservation_id, request)
+      params = { 'reservationId' => IdentityAgentRequest.reservation_id!(reservation_id) }
+      body = IdentityAgentRequest.commit_body(request)
+      IdentityAgentResponse.data!(@routes.call('commitAgentReservation', params: params, body: body))
+    end
+
+    # Verifies the user's passkey confirmation of a held amount before your tool runs (POST
+    # /api/v1/identity/agents/reservations/:reservationId/confirm). request: { confirmation (required; the
+    # assertion for a challenge from create_reservation_confirmation_challenge), idempotencyKey }. The
+    # confirmation is recorded on the hold, which stays reserved: commit it later without an assertion once
+    # your tool succeeded, or release it. Returns the step answer (as commit_reservation) with outcome
+    # confirmed, or confirmation_invalid (confirmationReason), reservation_expired, reservation_committed or
+    # reservation_released with applied false; a hold that is already confirmed answers confirmed with applied
+    # false. userConfirmed is always present. A reservation that is not found raises ApiError with status 404
+    # and code IdentityAgentErrorCode::RESERVATION_NOT_FOUND.
+    def confirm_reservation(reservation_id, request)
+      params = { 'reservationId' => IdentityAgentRequest.reservation_id!(reservation_id) }
+      body = IdentityAgentRequest.confirm_body(request)
+      IdentityAgentResponse.data!(@routes.call('confirmAgentReservation', params: params, body: body))
+    end
+
+    # Gives a hold back (POST /api/v1/identity/agents/reservations/:reservationId/release) when your tool failed
+    # or your own rule refused. request: { idempotencyKey }. A committed hold is never reversed and an expired
+    # one is already released: both are answers with applied false (outcome reservation_committed /
+    # reservation_expired). A reservation that is not found raises ApiError with status 404.
+    def release_reservation(reservation_id, request)
+      params = { 'reservationId' => IdentityAgentRequest.reservation_id!(reservation_id) }
+      body = IdentityAgentRequest.release_body(request)
+      IdentityAgentResponse.data!(@routes.call('releaseAgentReservation', params: params, body: body))
+    end
+
+    # A single-use challenge for the user's passkey prompt before commit_reservation (POST
+    # /api/v1/identity/agents/reservations/:reservationId/confirmation-challenge). It is bound to this open
+    # hold (amount, currency, action and argumentsDigest) and expires after 5 minutes (never after the hold).
+    # Returns { challengeId, challenge, purpose, expiresAt }: pass challenge (base64url) to the browser's
+    # passkey prompt as is, then send the assertion as confirmation of commit_reservation. A hold that is no
+    # longer open raises ApiError with status 409 and code IdentityAgentErrorCode::RESERVATION_NOT_OPEN; one
+    # that is not found, status 404 and IdentityAgentErrorCode::RESERVATION_NOT_FOUND.
+    def create_reservation_confirmation_challenge(reservation_id)
+      params = { 'reservationId' => IdentityAgentRequest.reservation_id!(reservation_id) }
+      IdentityAgentResponse.data!(@routes.call('createAgentReservationConfirmationChallenge', params: params))
+    end
+
+    # The durable record of your agent verifications, newest first (a Lunixi::ListPage). Filters: limit (1-100),
+    # cursor (send next_cursor back unchanged), classification (IDENTITY_AGENT_CLASSIFICATIONS), mandateId,
+    # action, recommendation (IDENTITY_AGENT_RECOMMENDATION_DECISIONS), createdFrom / createdTo (a Time or an
+    # ISO 8601 String, both inclusive). A record carries no raw signature, customer reference or body digest.
+    def list_verifications(**filters)
+      query = IdentityAgentRequest.verification_list_query(filters)
+      response = IdentityAgentResponse.reject_failure!(@routes.call('listAgentVerifications', query: query))
+      RouteResponse.cursor_page(response)
+    end
+
+    # One verification record by the verificationId of the verify answer. Not found (or another merchant's)
+    # raises ApiError with status 404 and code IdentityAgentErrorCode::VERIFICATION_NOT_FOUND.
+    def get_verification(verification_id)
+      params = { 'verificationId' => IdentityAgentRequest.verification_id!(verification_id) }
+      IdentityAgentResponse.data!(@routes.call('getAgentVerification', params: params))
+    end
+
+    # The agent policy you chose in the panel: { policy: { preset, version, changedBy, changedAt } or nil,
+    # history: [...] (newest first) }. policy is nil when none was chosen; verify then answers no
+    # recommendation. Read only: the policy is changed in the panel.
+    def get_policy # rubocop:disable Naming/AccessorMethodName -- catalog name getPolicy, same in every SDK
+      IdentityAgentResponse.data!(@routes.call('getAgentPolicy'))
     end
 
     def inspect
@@ -57,8 +202,13 @@ module Lunixi
   #
   # A mandate records what a user allowed an agent to do: for which customer (subject.id, stored only as a
   # keyed hash), which agent, the amount limits (minor-unit strings) and the validity window. It is evidence;
-  # it does not start or stop a payment. Debiting happens through agents.verify with consume: true. Another
+  # it does not start or stop a payment. Debiting happens through agents.verify with consume: true (or
+  # reserve: true and agents.commit_reservation). Another
   # merchant's mandate answers as not found (ApiError, status 404, code identity.agent_mandate.not_found).
+  #
+  # A mandate view carries userConfirmation { method ('none' or 'passkey'), confirmed, confirmedAt?,
+  # credentialIdHash? } (the last two only when confirmed). After the customer's data was erased, subject.hash
+  # is nil and subjectErasedAt is set.
   class IdentityAgentMandates
     def initialize(routes)
       @routes = routes
@@ -66,11 +216,44 @@ module Lunixi
 
     # { subject: { type: 'account', id }, agent: { issuerId, actorId? }, limits: { perTransactionMax,
     # totalMax, currency, maxCount? }, scope?: { productContexts?, recipientRefs? }, validFrom?, validUntil }
-    # (a Time or an ISO 8601 String). Returns the mandate; documentJws is present only when
-    # documentVerifiable is true.
+    # (a Time or an ISO 8601 String). Optional action scope: actions (1-50: { code, attributes?: { nature,
+    # limitForms, risk, reversible }, limits?: { perTransactionMax, totalMax, maxCount, dataScope: { accountRefs,
+    # lookbackDays }, allowList: { recipientRefs, instrumentRefs, institutionRefs } }, requiresConfirmation? }),
+    # tools (1-50 names), audience, velocity (1-5: { windowSeconds, maxAmount?, maxCount? }) and
+    # confirmationAbove (a minor-unit string, "0" valid); codes are IDENTITY_AGENT_ACTIONS, another
+    # <family>.<type> or custom:<name>. Returns the mandate; documentJws is present only when
+    # documentVerifiable is true, and actions, tools, audience, velocity, confirmationAbove,
+    # actionCatalogVersion and actionUsage only on a mandate created with them.
+    #
+    # confirmation (optional) is the user's passkey assertion for a challenge from create_confirmation_challenge
+    # made with the same request. An assertion that is not accepted creates no mandate: ApiError with status
+    # 400, code IdentityAgentErrorCode::MANDATE_CONFIRMATION_INVALID and details.reason (one of
+    # IDENTITY_AGENT_CONFIRMATION_REASON_CODES).
     def create(request)
       body = IdentityAgentRequest.create_mandate_body(request)
       IdentityAgentResponse.data!(@routes.call('createAgentMandate', body: body))
+    end
+
+    # A single-use challenge (5 minutes) for the user's passkey prompt before create (POST
+    # /api/v1/identity/agent-mandates/confirmation-challenges). request is the create request you are about to
+    # send: the challenge is bound to that body (a confirmation member is not sent), so send exactly the same
+    # request to create afterwards, with confirmation added. Returns { challengeId, challenge, purpose,
+    # expiresAt }.
+    def create_confirmation_challenge(request)
+      body = IdentityAgentRequest.create_mandate_body(request, challenge: true)
+      IdentityAgentResponse.data!(@routes.call('createAgentMandateConfirmationChallenge', body: body))
+    end
+
+    # The holds of a mandate, newest first (a Lunixi::ListPage of { id, status, releaseReason, action, toolName,
+    # amount, currency, confirmationRequired, userConfirmed, createdAt, expiresAt, committedAt, releasedAt }).
+    # Filters: limit (1-100), cursor, status (reserved, committed, released, expired; an open hold past its
+    # expiry reads expired). A mandate that is not found raises ApiError with status 404 and code
+    # IdentityAgentErrorCode::MANDATE_NOT_FOUND.
+    def list_reservations(mandate_id, **filters)
+      params = { 'mandateId' => IdentityAgentRequest.mandate_id!(mandate_id) }
+      query = IdentityAgentRequest.reservation_list_query(filters)
+      response = IdentityAgentResponse.reject_failure!(@routes.call('listAgentMandateReservations', params: params, query: query))
+      RouteResponse.cursor_page(response)
     end
 
     # One mandate. Not found (or another merchant's) raises ApiError with status 404 and code
@@ -101,6 +284,48 @@ module Lunixi
 
     def inspect
       '#<Lunixi::IdentityAgentMandates>'
+    end
+  end
+
+  # User confirmation keys (/api/v1/identity/agent-confirmation-keys, client.identity.agent_confirmation_keys).
+  #
+  # The user creates a passkey on your domain (your own registration ceremony); you register its public key
+  # here so that the user's confirmation of an agent mandate or of a held amount can be verified. Lunixi does
+  # not check attestation. The customer id is stored only as a keyed hash; a key view never carries the public
+  # key or the raw credential id. Another merchant's key answers as not found.
+  class IdentityAgentConfirmationKeys
+    def initialize(routes)
+      @routes = routes
+    end
+
+    # { subject: { type: 'account', id }, credentialId (base64url rawId), publicKey (public JWK: kty EC with crv
+    # P-256, RSA, or OKP with crv Ed25519), algorithm (IDENTITY_AGENT_CONFIRMATION_ALGORITHMS), rpId (one of
+    # your registered domains) }. Returns { id, status, subject, credentialIdHash, algorithm, rpId, createdBy,
+    # createdAt, lastUsedAt, revokedAt }. A credential that is already an active key raises ApiError with status
+    # 409 and code IdentityAgentErrorCode::CONFIRMATION_KEY_ALREADY_REGISTERED.
+    def register(request)
+      body = IdentityAgentRequest.register_key_body(request)
+      IdentityAgentResponse.data!(@routes.call('registerAgentConfirmationKey', body: body))
+    end
+
+    # The keys of one customer, newest first (a Lunixi::ListPage). request: { subject: { type: 'account', id },
+    # status? (active, revoked), limit? (1-100), cursor? }. The customer id travels in the body (POST), never in
+    # the URL.
+    def list(request)
+      body = IdentityAgentRequest.key_list_body(request)
+      response = IdentityAgentResponse.reject_failure!(@routes.call('listAgentConfirmationKeys', body: body))
+      RouteResponse.cursor_page(response)
+    end
+
+    # Revokes a key; revoking a revoked key returns it unchanged. A revoked key verifies nothing. Not found
+    # raises ApiError with status 404 and code IdentityAgentErrorCode::CONFIRMATION_KEY_NOT_FOUND.
+    def revoke(key_id)
+      params = { 'keyId' => IdentityAgentRequest.key_id!(key_id) }
+      IdentityAgentResponse.data!(@routes.call('revokeAgentConfirmationKey', params: params))
+    end
+
+    def inspect
+      '#<Lunixi::IdentityAgentConfirmationKeys>'
     end
   end
 end

@@ -169,4 +169,27 @@ class FraudTest < Minitest::Test
     assert_includes Lunixi::FRAUD_EVENT_TYPES, Lunixi::FraudWebhookEvents::UK_CLAIM_DEADLINE
     assert_equal %w[receiving_notify reimburse hard_close], Lunixi::UK_CLAIM_DEADLINE_KINDS
   end
+
+  def test_card_present_evaluate_sends_point_of_sale
+    point_of_sale = { 'terminalId' => 'T-0042', 'terminalLocation' => { 'country' => 'TR', 'city' => 'Istanbul' },
+                      'entryMode' => 'contactless', 'original' => { 'paymentId' => 'pay_1', 'amount' => '125000', 'currency' => 'TRY' } }
+    @sdk.fraud.evaluate({ 'channel' => Lunixi::CARD_PRESENT_CHANNEL, 'operationKind' => 'pos_refund', 'pointOfSale' => point_of_sale })
+    body = JSON.parse(gateway_calls.last[:body])
+    assert_equal ['card_present', 'pos_refund', point_of_sale], body.values_at('channel', 'operationKind', 'pointOfSale')
+  end
+
+  def test_point_of_sale_unknown_keys_fail_locally
+    calls = gateway_calls.size
+    [{ 'cardNumber' => '4111' }, { 'terminalLocation' => { 'street' => 'x' } }, { 'original' => { 'pan' => 'x' } }, 'T-1'].each do |pos|
+      assert_raises(Lunixi::ConfigurationError) { @sdk.fraud.evaluate({ 'pointOfSale' => pos }) }
+    end
+    assert_equal calls, gateway_calls.size
+  end
+
+  def test_card_present_values
+    assert_equal 11, Lunixi::POS_CONTEXT_EVENT_TYPES.size
+    assert_equal 'settlement_reported', Lunixi::POS_CONTEXT_EVENT_TYPES.last
+    assert_equal %w[chip contactless swipe manual qr other], Lunixi::POS_ENTRY_MODES
+    assert_includes Lunixi::Fraud::FIELDS, 'pointOfSale'
+  end
 end
