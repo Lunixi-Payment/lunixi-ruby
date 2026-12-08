@@ -392,6 +392,35 @@ approved = Lunixi::Kyc.assurance_meets?(achieved_level, Lunixi::KycAssuranceLeve
 
 `client.identity` reads device and account-linking signals for a browser `traceId` (risk flags and reason codes, not a verdict). `Lunixi::Identity.device_shared?(links)` tells whether another account uses the device; `Lunixi::Identity.link_reasons(links)` lists why. Both clients carry the access token only.
 
+### Agents calling your API or MCP tools
+
+When an AI agent calls your API or a tool of your own MCP server there is no browser. `client.identity.agents.verify` checks the agent's HTTP message signature that reached your server and, optionally, an agent mandate: what the customer allowed the agent to do. The answer is evidence; your own rule decides. Both surfaces take an API key only.
+
+```ruby
+# Once: the customer allows an agent to pay up to TRY 500 per payment, TRY 2,000 in total.
+mandate = lunixi.identity.agent_mandates.create(
+  subject: { type: 'account', id: 'customer-42' },  # your customer id, stored as a keyed hash
+  agent: { issuerId: 'agent.example', actorId: 'assistant-01' },
+  limits: { perTransactionMax: '50000', totalMax: '200000', currency: 'TRY' },
+  valid_until: '2027-01-08T00:00:00Z'
+)
+
+# Per call: forward the signature headers exactly as received.
+evidence = lunixi.identity.agents.verify(
+  agent_proof: { httpSignature: { signature: signature, signatureInput: signature_input, signatureAgent: signature_agent,
+                                  method: 'POST', authority: 'shop.example.com', path: '/mcp' } },
+  surface: 'mcp', idempotency_key: 'order-42-attempt-1',
+  mandate_id: mandate['id'], amount: '12500', currency: 'TRY', subject_ref: 'customer-42', consume: true
+)
+# evidence.dig('agent', 'classification'): verified_agent, verification_failed, none, ...
+```
+
+- Only an HTTP message signature is accepted as proof; `agentProof.botTrust` is refused before sending. An agent that cannot be verified is an answer (`verification_failed` or `none`), not an exception.
+- The idempotency key is a body field (`idempotencyKey`, 8-128 characters), not a header. The same key returns the first answer (`replayed: true`) and never debits a mandate twice; the same key with another request is 409 `identity.agent_verify.idempotency_conflict`.
+- Amounts and limits are minor-unit strings (`'12500'`); `mandateId` needs `amount`, and `amount` goes with `currency`.
+- `proof.token` and the mandate's `documentJws` are returned only when `proof.verifiable` / `documentVerifiable` is true.
+- Mandates: `agent_mandates.get(mandate_id)`, `list(status:, limit:, cursor:)` (a `Lunixi::ListPage`), `iterate`, `revoke(mandate_id, reason:)`. A mandate that is not found (or not yours) raises `Lunixi::ApiError` with `status` 404 and code `Lunixi::IdentityAgentErrorCode::MANDATE_NOT_FOUND`.
+
 ## Marketplace
 
 `client.marketplace` splits a charge across sub-dealers and manages them. Split charges (`create_checkout_intent`, `charge_marketplace_card2d`, `charge_marketplace_card3d`) are signed and take an optional idempotency key (16–128 printable ASCII); pass one leg per sub-dealer, `{ subDealerId, amountMinor, scenario? }`, and the legs must add up to `amount` (checked before sending). A checkout intent answered without a token or a form raises `ApiError`. Card data is sent as given and never put in an error message; prefer the hosted form (`create_checkout_intent`) over a direct card charge.

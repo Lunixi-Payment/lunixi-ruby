@@ -43,4 +43,25 @@ module Lunixi
   UK_CLAIM_SCHEMES = %w[faster_payments chaps bacs sepa swift on_us card other].freeze
   # Deadline kinds carried by the fraud.uk_claim.deadline webhook event.
   UK_CLAIM_DEADLINE_KINDS = %w[receiving_notify reimburse hard_close].freeze
+
+  # Named lists: wire values of /api/v1/fraud/named-lists. A list is referenced in a rule value as
+  # @list:<slug> and resolved at decision time.
+  NAMED_LIST_VALUE_KINDS = %w[country currency mcc bin ip asn customer_id terminal_id text email phone tc_number
+                              card_fingerprint].freeze
+  # Stored only as a keyed digest plus a mask; returned masked.
+  NAMED_LIST_PERSONAL_DATA_KINDS = %w[email phone tc_number card_fingerprint].freeze
+  # Per-row result of add_items, and the reason of an invalid row.
+  NAMED_LIST_ITEM_VERDICTS = %w[new duplicate_in_request already_listed invalid].freeze
+  NAMED_LIST_ITEM_REASONS = %w[invalid_value note_too_long invalid_expires_at].freeze
+  NAMED_LIST_SCOPES = %w[platform merchant].freeze
+  NAMED_LIST_STATUSES = %w[ACTIVE ARCHIVED].freeze
+  NAMED_LIST_CREATE_FIELDS = %w[slug label valueKind description].freeze
+  NAMED_LIST_UPDATE_FIELDS = %w[label description].freeze
+  NAMED_LIST_ITEM_FIELDS = %w[value note expiresAt].freeze
+  NAMED_LIST_REMOVE_FIELDS = %w[values itemIds].freeze
+  NAMED_LIST_REFERENCE_PREFIX = '@list:'
+  NAMED_LIST_SLUG_PATTERN = /\A[a-z][a-z0-9_]{1,63}\z/
+  NAMED_LIST_LIMITS = { 'listsPerMerchant' => 200, 'itemsPerList' => 100_000, 'itemsPerCall' => 5000,
+                        'labelLength' => 120, 'descriptionLength' => 500, 'noteLength' => 200, 'valueLength' => 256,
+                        'pageSizeMax' => 500 }.freeze
 end

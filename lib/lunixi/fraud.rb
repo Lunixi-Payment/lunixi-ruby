@@ -7,14 +7,15 @@ module Lunixi
                 paymentId payment bankTransfer cryptoTransfer walletOperation billPayment loanApplication payout
                 customer device session merchant mobileApp telemetry metadata identitySnapshot identityAssertion].freeze
 
-    # Transaction event ingest (signed), the persisted decision log and UK APP reimbursement claims.
-    attr_reader :events, :decisions, :uk_claims
+    # Transaction event ingest (signed), the persisted decision log, UK APP reimbursement claims and named lists.
+    attr_reader :events, :decisions, :uk_claims, :named_lists
 
     def initialize(client)
       @client = client
       @events = FraudEvents.new(client)
       @decisions = FraudDecisions.new(client)
       @uk_claims = FraudUkClaims.new(client)
+      @named_lists = FraudNamedLists.new(client)
     end
 
     # Evaluate the documented fraud DTO; tenant identity comes from credentials.

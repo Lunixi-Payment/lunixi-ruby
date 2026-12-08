@@ -11,8 +11,14 @@ module Lunixi
   # identity snapshot, not an allow / review / block verdict (that is the fraud decision). Bodies and
   # filters are checked against IDENTITY_ROUTES before anything is sent. Calls return the envelope's data;
   # list_sessions returns a Lunixi::ListPage.
+  #
+  # agents (Lunixi::IdentityAgents) verifies an agent that called your API or MCP tool without a browser;
+  # agent_mandates (Lunixi::IdentityAgentMandates) records what a user allowed an agent to do. Both accept
+  # an API key only.
   class Identity
     NESTED_FIELDS = %w[customer device session source account metadata].freeze
+
+    attr_reader :agents, :agent_mandates
 
     # True when the device of an account_links answer is shared by at least threshold accounts, counting
     # the current one (linkedAccounts excludes it). With the default 2, a second account on the device
@@ -32,6 +38,8 @@ module Lunixi
 
     def initialize(client)
       @routes = RouteTable.new(client, IDENTITY_ROUTES)
+      @agents = IdentityAgents.new(@routes)
+      @agent_mandates = IdentityAgentMandates.new(@routes)
     end
 
     # Synchronous analysis: { subjectType?, subjectId?, productContext?, integrationMode?, customer?,
