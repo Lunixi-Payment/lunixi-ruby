@@ -63,6 +63,11 @@ module Lunixi
       raise ConfigurationError, 'content_digest body cannot be converted to UTF-8.'
     end
 
+    # true when a reservation confirmation challenge is derived from its context (Lunixi::ConfirmationChallenge.verify).
+    def self.verify_confirmation_challenge(answer)
+      ConfirmationChallenge.verify(answer)
+    end
+
     def initialize(routes)
       @routes = routes
     end
@@ -82,8 +87,8 @@ module Lunixi
     # path, query?, contentDigest?, bodyDigest? } } (or none), surface: 'api' | 'mcp', idempotencyKey, mandateId?,
     # amount?, currency?,
     # subjectRef?, context?: { toolName?, productContext?, recipientRef?, accountRef?, lookbackDays?,
-    # instrumentRef?, institutionRef? }, consume?, reserve?, reserveTtlSeconds?, action?, argumentsDigest? }
-    # (snake_case keys work too). mandateId needs amount unless action is given (actions that move no money);
+    # instrumentRef?, institutionRef? }, consume?, reserve?, reserveTtlSeconds?, action?, argumentsDigest?,
+    # sessionToken? } (snake_case keys work too). mandateId needs amount unless action is given (actions that move no money);
     # reserve and consume cannot both be true; reserveTtlSeconds (10-900, default 300) only with reserve.
     # Only an HTTP message signature is accepted as proof; agentProof.botTrust is refused before sending. The
     # idempotency key travels in the body: the same key for a retry of the same request returns the first
@@ -106,6 +111,18 @@ module Lunixi
     # wouldDecide?, wouldDecideReasonCodes? }) is present only when you chose an agent policy in the panel; a
     # hold made by this call stays held even when the decision is deny (release it yourself). A replay returns
     # the recommendation of the first answer.
+    #
+    # sessionToken is the agent session token (ags_...) the agent presented (see open_session). The answer then
+    # carries session { status, binding? } (binding is absent when status is not_found) and the mandate is
+    # neither debited nor held unless the session is active and was opened by the agent that signed this call
+    # (skippedReason session_not_active / session_binding_mismatch).
+    #
+    # include (a list of trust and / or agentHistory) adds answer blocks; without it the answer is unchanged.
+    # trust { publisher (verified, unverified, failed), session, bodyBound, userConfirmed, history } names each
+    # trust layer separately: verified is not the same as trusted, and the layers are never combined into a score.
+    # agentHistory { issuerId, firstSeenAt, lastSeenAt, last24h, last30d, windowCapped } (or nil) gives facts about
+    # this publisher at your account (this call excluded), not a score. While your emergency stop is on nothing is
+    # debited or held (skippedReason agent_operations_suspended) and a chosen policy recommends deny.
     def verify(request)
       body = IdentityAgentRequest.verify_body(request)
       IdentityAgentResponse.data!(@routes.call('verifyAgent', body: body))
@@ -113,7 +130,11 @@ module Lunixi
 
     # Confirms a hold made by verify with reserve: true (POST
     # /api/v1/identity/agents/reservations/:reservationId/commit). request: { amount?, argumentsDigest?,
-    # idempotencyKey, confirmation? }; amount and argumentsDigest must equal those of the hold. confirmation is
+    # idempotencyKey, confirmation?, currency?, action?, recipientRef?, agentKeyId? }; amount and argumentsDigest
+    # must equal those of the hold. currency, action, recipientRef (hashed by the server, never stored) and
+    # agentKeyId (the keyid of the agent call that runs the tool) are checked only when sent: each must match the
+    # hold, the context the user confirmed (currency_mismatch, action_mismatch, recipient_mismatch,
+    # agent_key_mismatch otherwise; the hold stays open). confirmation is
     # the user's passkey assertion for a challenge from create_reservation_confirmation_challenge: { type:
     # 'webauthn', challengeId, credentialId, clientDataJSON, authenticatorData, signature } (base64url as the
     # browser returned them). Returns { mandateId, reservationId, outcome, applied, replayed, reservationStatus,
@@ -157,21 +178,92 @@ module Lunixi
       IdentityAgentResponse.data!(@routes.call('releaseAgentReservation', params: params, body: body))
     end
 
-    # A single-use challenge for the user's passkey prompt before commit_reservation (POST
-    # /api/v1/identity/agents/reservations/:reservationId/confirmation-challenge). It is bound to this open
-    # hold (amount, currency, action and argumentsDigest) and expires after 5 minutes (never after the hold).
-    # Returns { challengeId, challenge, purpose, expiresAt }: pass challenge (base64url) to the browser's
-    # passkey prompt as is, then send the assertion as confirmation of commit_reservation. A hold that is no
+    # A single-use challenge for the user's passkey prompt (POST
+    # /api/v1/identity/agents/reservations/:reservationId/confirmation-challenge), bound to this open hold; it
+    # expires after 5 minutes (never after the hold). recipient_display (optional): the recipient as you show it,
+    # masked by you (1-128 characters, at most 6 digits; refused before sending otherwise); it comes back in
+    # statement.recipient and is not stored. Returns { challengeId, challenge, purpose, expiresAt, serverNonce,
+    # contextDigest, context, statement }. The challenge is derived: challenge = base64url(SHA-256(serverNonce bytes
+    # || contextDigest bytes)), contextDigest = SHA-256 of the canonical JSON of context; check it with
+    # Lunixi::ConfirmationChallenge.verify. Show statement ({ action, amount, currency, recipient?, agentPublisher })
+    # to the user exactly as returned BEFORE the passkey prompt, then pass challenge (base64url) to the prompt and
+    # send the assertion to confirm_reservation (or as confirmation of commit_reservation). A hold that is no
     # longer open raises ApiError with status 409 and code IdentityAgentErrorCode::RESERVATION_NOT_OPEN; one
     # that is not found, status 404 and IdentityAgentErrorCode::RESERVATION_NOT_FOUND.
-    def create_reservation_confirmation_challenge(reservation_id)
+    def create_reservation_confirmation_challenge(reservation_id, recipient_display: nil)
       params = { 'reservationId' => IdentityAgentRequest.reservation_id!(reservation_id) }
-      IdentityAgentResponse.data!(@routes.call('createAgentReservationConfirmationChallenge', params: params))
+      body = IdentityAgentRequest.challenge_body(recipient_display.nil? ? nil : { 'recipientDisplay' => recipient_display })
+      options = body.nil? ? { params: params } : { params: params, body: body }
+      IdentityAgentResponse.data!(@routes.call('createAgentReservationConfirmationChallenge', **options))
+    end
+
+    # The transaction receipt of a committed hold (GET /api/v1/identity/agents/reservations/:reservationId/receipt):
+    # { reservationId, mandateId, receipt, receiptDigest, signingAlg, verifiable, receiptJws?, signingKid?, createdAt,
+    # subjectErasedAt? }. receipt (nil after the customer's data was erased; the digest and the times stay) holds
+    # agentVerification, reservation, confirmation (or nil) and committedAt, never a raw signature, recipient or
+    # credential; receiptDigest is the SHA-256 (hex) of its canonical JSON; receiptJws and signingKid only when
+    # verifiable is true. A hold that is not found raises ApiError 404 IdentityAgentErrorCode::RESERVATION_NOT_FOUND;
+    # one without a receipt (not committed) 404 IdentityAgentErrorCode::RECEIPT_NOT_FOUND.
+    def get_reservation_receipt(reservation_id)
+      params = { 'reservationId' => IdentityAgentRequest.reservation_id!(reservation_id) }
+      IdentityAgentResponse.data!(@routes.call('getAgentReservationReceipt', params: params))
+    end
+
+    # Opens an agent session (POST /api/v1/identity/agents/sessions): the agent logs in with the user's mandate
+    # instead of the user's password. request: { agentProof (the signature of the agent's login request,
+    # replay-protected, as for verify), surface: 'api' | 'mcp', mandateId, subjectRef, idempotencyKey,
+    # ttlSeconds? (60-86400, default 900), idleTimeoutSeconds? (60-3600), context?: { toolName? } } (snake_case
+    # keys work too). The mandate must allow auth.login (action catalog version 2); one login is debited.
+    #
+    # Returns the evidence of verify (verificationId, agent, recommendation?, replayed, ...) plus session:
+    # { opened: true, id, mandateId, token, tokenReturned: true, expiresAt, idleExpiresAt } or { opened: false,
+    # reason } (session_limit, catalog_version_unsupported, a skip or mandate reason). Let the agent in only
+    # when session['opened'] is true, not on a successful HTTP status.
+    #
+    # session['token'] is a secret returned ONCE: keep it on your server side, never log it and never put it in
+    # a URL. A retry with the same idempotencyKey returns the same session id with tokenReturned false and no
+    # token.
+    def open_session(request)
+      body = IdentityAgentRequest.open_session_body(request)
+      IdentityAgentResponse.data!(@routes.call('openAgentSession', body: body))
+    end
+
+    # Is the session still valid, and does it belong to this agent? (POST
+    # /api/v1/identity/agents/sessions/introspect). request: { sessionToken, agentProof? (the signature of the
+    # agent's current call) }. Returns { session: { status (active, ended, expired, not_found), id?, mandateId?,
+    # expiresAt?, idleExpiresAt?, endReason?, binding? }, recommendation?, checkedAt }. binding (matched,
+    # issuer_mismatch, key_mismatch, proof_failed, proof_missing) is present only with agentProof and a found
+    # session. An unknown token and another merchant's token both answer not_found. A malformed token raises
+    # ConfigurationError naming the field, never the token.
+    def introspect_session(request)
+      body = IdentityAgentRequest.introspect_session_body(request)
+      IdentityAgentResponse.data!(@routes.call('introspectAgentSession', body: body))
+    end
+
+    # Extends an active session within the mandate's validity (POST
+    # /api/v1/identity/agents/sessions/:sessionId/refresh); the token does not change. request: { idempotencyKey,
+    # ttlSeconds? (60-86400; the opening lifetime when not given) }. The mandate must allow auth.token_refresh
+    # (one use is debited). Returns { refreshed, replayed, reason?, session }: not refreshed is refreshed false
+    # with reason, not an error. A session that is not found raises ApiError with status 404 and code
+    # IdentityAgentErrorCode::SESSION_NOT_FOUND.
+    def refresh_session(session_id, request)
+      params = { 'sessionId' => IdentityAgentRequest.session_id!(session_id) }
+      body = IdentityAgentRequest.refresh_session_body(request)
+      IdentityAgentResponse.data!(@routes.call('refreshAgentSession', params: params, body: body))
+    end
+
+    # Ends a session at once (POST /api/v1/identity/agents/sessions/:sessionId/end). end_reason: logout (the
+    # default) or ended_by_merchant. Idempotent: returns { ended, session }, ended false when the session was
+    # already over. A session that is not found raises ApiError with status 404 and code
+    # IdentityAgentErrorCode::SESSION_NOT_FOUND.
+    def end_session(session_id, end_reason: nil)
+      params = { 'sessionId' => IdentityAgentRequest.session_id!(session_id) }
+      IdentityAgentResponse.data!(@routes.call('endAgentSession', params: params, body: IdentityAgentRequest.end_session_body(end_reason)))
     end
 
     # The durable record of your agent verifications, newest first (a Lunixi::ListPage). Filters: limit (1-100),
     # cursor (send next_cursor back unchanged), classification (IDENTITY_AGENT_CLASSIFICATIONS), mandateId,
-    # action, recommendation (IDENTITY_AGENT_RECOMMENDATION_DECISIONS), createdFrom / createdTo (a Time or an
+    # action, recommendation (IDENTITY_AGENT_RECOMMENDATION_DECISIONS), sessionId, createdFrom / createdTo (a Time or an
     # ISO 8601 String, both inclusive). A record carries no raw signature, customer reference or body digest.
     def list_verifications(**filters)
       query = IdentityAgentRequest.verification_list_query(filters)
@@ -191,6 +283,77 @@ module Lunixi
     # recommendation. Read only: the policy is changed in the panel.
     def get_policy # rubocop:disable Naming/AccessorMethodName -- catalog name getPolicy, same in every SDK
       IdentityAgentResponse.data!(@routes.call('getAgentPolicy'))
+    end
+
+    # The agent emergency stop of your account: { suspended, version, changedBy, changedAt, reason, history }
+    # (history: recent changes, newest first). Never changed: suspended false, the other members nil, history
+    # empty.
+    def get_emergency_stop # rubocop:disable Naming/AccessorMethodName -- catalog name getEmergencyStop, same in every SDK
+      IdentityAgentResponse.data!(@routes.call('getAgentEmergencyStop'))
+    end
+
+    # Turns the agent emergency stop on or off (PUT /api/v1/identity/agents/policy/emergency-stop). request:
+    # { suspended, reason? } (reason, at most 256 characters, is required when turning it on). While on, no agent
+    # debit, hold, confirmation, commit, session open or session refresh happens (agent_operations_suspended);
+    # verify still returns evidence. Ending sessions, revoking mandates and releasing holds keep working. Returns
+    # the stop view plus changed (false when it already was in that state).
+    def set_emergency_stop(request) # rubocop:disable Naming/AccessorMethodName -- catalog name setEmergencyStop, same in every SDK
+      body = IdentityAgentRequest.emergency_stop_body(request)
+      IdentityAgentResponse.data!(@routes.call('setAgentEmergencyStop', body: body))
+    end
+
+    # Facts about one agent publisher registered for your account, not a score: { issuerId, keyId, firstSeenAt,
+    # lastSeenAt, last24h, last30d, windowCapped, mandateRefusals, invalidConfirmations, sessionsEnded, computedAt }
+    # (mandateRefusals and sessionsEnded count by reason). key_id: facts for that signing key only. A publisher
+    # that is not registered raises ApiError with status 404 and code IdentityAgentErrorCode::HISTORY_ISSUER_NOT_FOUND.
+    def get_issuer_history(issuer_id, key_id: nil)
+      params = { 'issuerId' => IdentityAgentRequest.issuer_id!(issuer_id) }
+      query = IdentityAgentRequest.issuer_history_query(key_id)
+      IdentityAgentResponse.data!(@routes.call('getAgentIssuerHistory', params: params, query: query))
+    end
+
+    # The host names of your agent endpoints (MCP / API servers): { items: [{ id, domain, createdBy, createdAt }],
+    # maxItems }. A verify signature whose @authority is one of them (or one of your identity SDK origins) is
+    # accepted. Passkey origins are not affected.
+    def list_endpoint_domains
+      IdentityAgentResponse.data!(@routes.call('listAgentEndpointDomains'))
+    end
+
+    # Adds an agent endpoint domain. request: { domain } (a host name with an optional port; no scheme, path,
+    # wildcard or IP address: refused before sending). Returns { added, domain }; a registered domain answers
+    # added false. At most 50 per account: one more raises ApiError with status 409 and code
+    # IdentityAgentErrorCode::ENDPOINT_DOMAIN_LIMIT_REACHED.
+    def add_endpoint_domain(request)
+      body = IdentityAgentRequest.endpoint_domain_body(request)
+      IdentityAgentResponse.data!(@routes.call('addAgentEndpointDomain', body: body))
+    end
+
+    # Removes an agent endpoint domain (by its id). Returns { removed, domain }. Not found raises ApiError with
+    # status 404 and code IdentityAgentErrorCode::ENDPOINT_DOMAIN_NOT_FOUND.
+    def remove_endpoint_domain(domain_id)
+      params = { 'domainId' => IdentityAgentRequest.endpoint_domain_id!(domain_id) }
+      IdentityAgentResponse.data!(@routes.call('removeAgentEndpointDomain', params: params))
+    end
+
+    # The shared agent publisher directory kept by Lunixi: { items: [{ directoryId, displayName, issuerId,
+    # signatureAgent, keyDirectoryUrl, status (listed, suspended), enabled, issuerStatus, updatedAt }] }.
+    def list_publisher_directory
+      IdentityAgentResponse.data!(@routes.call('listAgentPublisherDirectory'))
+    end
+
+    # Enables a directory publisher for your account. Returns { changed, entry }. Raises ApiError 404
+    # PUBLISHER_DIRECTORY_NOT_FOUND, 409 PUBLISHER_DIRECTORY_ENTRY_SUSPENDED or 409 PUBLISHER_DIRECTORY_ISSUER_CONFLICT
+    # (the same publisher registered manually).
+    def enable_publisher_directory_entry(directory_id)
+      params = { 'directoryId' => IdentityAgentRequest.directory_id!(directory_id) }
+      IdentityAgentResponse.data!(@routes.call('enableAgentPublisherDirectoryEntry', params: params))
+    end
+
+    # Disables a directory publisher for your account (it becomes inactive). Returns { changed, directoryId }. An
+    # entry your account did not enable raises ApiError 404 PUBLISHER_DIRECTORY_NOT_ENABLED.
+    def disable_publisher_directory_entry(directory_id)
+      params = { 'directoryId' => IdentityAgentRequest.directory_id!(directory_id) }
+      IdentityAgentResponse.data!(@routes.call('disableAgentPublisherDirectoryEntry', params: params))
     end
 
     def inspect
@@ -214,7 +377,7 @@ module Lunixi
       @routes = routes
     end
 
-    # { subject: { type: 'account', id }, agent: { issuerId, actorId? }, limits: { perTransactionMax,
+    # { subject: { type: 'account', id }, agent: { issuerId }, limits: { perTransactionMax,
     # totalMax, currency, maxCount? }, scope?: { productContexts?, recipientRefs? }, validFrom?, validUntil }
     # (a Time or an ISO 8601 String). Optional action scope: actions (1-50: { code, attributes?: { nature,
     # limitForms, risk, reversible }, limits?: { perTransactionMax, totalMax, maxCount, dataScope: { accountRefs,
@@ -224,6 +387,10 @@ module Lunixi
     # <family>.<type> or custom:<name>. Returns the mandate; documentJws is present only when
     # documentVerifiable is true, and actions, tools, audience, velocity, confirmationAbove,
     # actionCatalogVersion and actionUsage only on a mandate created with them.
+    #
+    # agent takes issuerId only: a mandate is granted to the publisher's agent, and agent.actorId raises
+    # ConfigurationError (the server refuses it). The view's agent.actorId may be present on mandates created
+    # before this change.
     #
     # confirmation (optional) is the user's passkey assertion for a challenge from create_confirmation_challenge
     # made with the same request. An assertion that is not accepted creates no mandate: ApiError with status
@@ -256,6 +423,18 @@ module Lunixi
       RouteResponse.cursor_page(response)
     end
 
+    # The agent sessions of a mandate, newest first (a Lunixi::ListPage of { id, mandateId, status, endReason,
+    # agent: { issuerId, keyId }, createdAt, expiresAt, idleExpiresAt, lastSeenAt, endedAt, endedBy,
+    # verificationId, subjectErased }; never the token). Filters: limit (1-100), cursor, status (active, ended,
+    # expired). A mandate that is not found raises ApiError with status 404 and code
+    # IdentityAgentErrorCode::MANDATE_NOT_FOUND.
+    def list_sessions(mandate_id, **filters)
+      params = { 'mandateId' => IdentityAgentRequest.mandate_id!(mandate_id) }
+      query = IdentityAgentRequest.session_list_query(filters)
+      response = IdentityAgentResponse.reject_failure!(@routes.call('listAgentMandateSessions', params: params, query: query))
+      RouteResponse.cursor_page(response)
+    end
+
     # One mandate. Not found (or another merchant's) raises ApiError with status 404 and code
     # identity.agent_mandate.not_found.
     def get(mandate_id)
@@ -264,10 +443,22 @@ module Lunixi
     end
 
     # One page, newest first (a Lunixi::ListPage). Filters: limit (1-100), cursor (send next_cursor back
-    # unchanged), status (active, revoked, exhausted, expired).
+    # unchanged), status (active, revoked, exhausted, expired), parentMandateId (the direct delegated mandates of
+    # one mandate).
     def list(**filters)
       query = IdentityAgentRequest.mandate_list_query(filters)
       response = IdentityAgentResponse.reject_failure!(@routes.call('listAgentMandates', query: query))
+      RouteResponse.cursor_page(response)
+    end
+
+    # Every mandate one customer granted (delegated mandates of the same customer included), newest first (a
+    # Lunixi::ListPage like list). request: subjectRef (required, your customer id; sent in the body, never in a
+    # URL, and not stored by Lunixi), status (active, revoked, exhausted, expired), issuerId (one agent publisher),
+    # limit (1-100), cursor (send next_cursor back with the same request). Mandates of an erased customer are not
+    # matched.
+    def search(request)
+      body = IdentityAgentRequest.mandate_search_body(request)
+      response = IdentityAgentResponse.reject_failure!(@routes.call('searchAgentMandates', body: body))
       RouteResponse.cursor_page(response)
     end
 
@@ -276,10 +467,42 @@ module Lunixi
       RouteResponse.each_item(filters, block) { |query| list(**query) }
     end
 
-    # Revokes a mandate; revoking a revoked mandate returns it unchanged. reason: at most 256 characters.
+    # Revokes a mandate; revoking a revoked mandate returns it unchanged. The open agent sessions of the mandate
+    # end, its open holds are released (releaseReason mandate_revoked) and its delegated mandates are revoked too,
+    # at once. reason: at most 256 characters.
     def revoke(mandate_id, reason: nil)
       params = { 'mandateId' => IdentityAgentRequest.mandate_id!(mandate_id) }
       IdentityAgentResponse.data!(@routes.call('revokeAgentMandate', params: params, body: IdentityAgentRequest.revoke_body(reason)))
+    end
+
+    # Revokes every mandate of one customer or of one agent publisher, each exactly like revoke. request: exactly
+    # one of subjectRef (your customer id; hashed by the server, never stored) or issuerId, plus reason?. At most
+    # 500 mandates per call: while the answer says hasMore true, call again with the same request. Returns
+    # { selector, mandatesRevoked, alreadyRevoked, reservationsReleased, sessionsEnded, processed, hasMore,
+    # batchLimit }.
+    def revoke_all(request)
+      body = IdentityAgentRequest.revoke_all_body(request)
+      IdentityAgentResponse.data!(@routes.call('revokeAllAgentMandates', body: body))
+    end
+
+    # Lets another publisher's agent act under a narrower (delegated) mandate of mandate_id, whose
+    # delegation.allowed is true. Call it on behalf of the delegating agent: request is the create body of the
+    # delegated mandate (no confirmation) plus agentProof (the delegating agent's HTTP message signature, as for
+    # agents.verify) and idempotencyKey. The delegated mandate must fit inside the parent; what you leave out is
+    # inherited. Returns the mandate plus replayed. A broken rule raises ApiError with status 400 and code
+    # IdentityAgentErrorCode::MANDATE_DELEGATION_REFUSED (details.field, details.reason).
+    def create_delegation(mandate_id, request)
+      params = { 'mandateId' => IdentityAgentRequest.mandate_id!(mandate_id) }
+      body = IdentityAgentRequest.delegation_body(request)
+      IdentityAgentResponse.data!(@routes.call('createAgentMandateDelegation', params: params, body: body))
+    end
+
+    # The delegation chain of a mandate: { mandateId, depth, ancestors (root first), children (direct delegated
+    # mandates), childrenHasMore }; each link { id, depth, status, agentIssuerId, delegatedByIssuerId, validUntil }.
+    # Not found raises ApiError with status 404 and code IdentityAgentErrorCode::MANDATE_NOT_FOUND.
+    def get_chain(mandate_id)
+      params = { 'mandateId' => IdentityAgentRequest.mandate_id!(mandate_id) }
+      IdentityAgentResponse.data!(@routes.call('getAgentMandateChain', params: params))
     end
 
     def inspect

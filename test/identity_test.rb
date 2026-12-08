@@ -23,8 +23,32 @@ class IdentityTest < Minitest::Test
     call = api_calls(@transport).fetch(0)
     assert_equal ['POST', '/api/v1/identity/live-sessions/analyze-sync'], [call[:method], call[:uri].path]
     refute call[:headers].key?('X-Signature')
+    sent = sent_json(call)
+    assert_match(/\A[0-9a-f]{32}\z/, sent.delete('requestNonce'))
     assert_equal({ 'subjectType' => 'USER', 'subjectId' => 'usr_1', 'device' => { 'fingerprintId' => 'fp_1' }, 'paymentId' => 'pay_1' },
-                 sent_json(call))
+                 sent)
+  end
+
+  def test_analyze_sends_a_generated_request_nonce_or_the_callers_own
+    request = { paymentId: 'pay_1' }
+    @identity.analyze_sync(request)
+    @identity.analyze(request)
+    first, second = api_calls(@transport).map { |call| sent_json(call)['requestNonce'] }
+    assert_match(/\A[0-9a-f]{32}\z/, first)
+    assert_match(/\A[0-9a-f]{32}\z/, second)
+    refute_equal first, second
+    refute request.key?(:requestNonce)
+
+    @identity.analyze_sync({ paymentId: 'pay_1', request_nonce: 'nonce-fixture-1' })
+    assert_equal 'nonce-fixture-1', sent_json(api_calls(@transport).fetch(2))['requestNonce']
+  end
+
+  def test_a_bad_request_nonce_is_refused_before_sending
+    ['', '   ', 'n' * 201, 42].each do |nonce|
+      error = assert_raises(Lunixi::ConfigurationError) { @identity.analyze_sync({ requestNonce: nonce }) }
+      assert_match(/requestNonce must be/, error.message)
+    end
+    assert_empty api_calls(@transport)
   end
 
   def test_local_errors_send_nothing

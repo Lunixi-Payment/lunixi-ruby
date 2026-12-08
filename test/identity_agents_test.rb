@@ -156,7 +156,7 @@ class IdentityAgentsTest < Minitest::Test # rubocop:disable Metrics/ClassLength 
   def test_create_mandate_sends_string_limits
     answer(200, { 'success' => true, 'code' => 'identity.agent_mandate.created', 'data' => mandate })
     created = @identity.agent_mandates.create(
-      subject: { type: 'account', id: 'customer-test-42' }, agent: { issuerId: 'agent.example', actorId: 'assistant-01' },
+      subject: { type: 'account', id: 'customer-test-42' }, agent: { issuerId: 'agent.example' },
       limits: { perTransactionMax: '50000', totalMax: '200000', currency: 'TRY', maxCount: 10 },
       scope: { productContexts: ['direct_api'] }, valid_until: Time.utc(2027, 1, 8)
     )
@@ -168,7 +168,20 @@ class IdentityAgentsTest < Minitest::Test # rubocop:disable Metrics/ClassLength 
     assert_equal({ 'perTransactionMax' => '50000', 'totalMax' => '200000', 'currency' => 'TRY', 'maxCount' => 10 }, body['limits'])
     assert_equal '2027-01-08T00:00:00.000Z', body['validUntil']
     assert_equal({ 'type' => 'account', 'id' => 'customer-test-42' }, body['subject'])
+    assert_equal({ 'issuerId' => 'agent.example' }, body['agent'])
     refute call[:headers].key?('Idempotency-Key')
+    assert_equal 'assistant-01', created.dig('agent', 'actorId'), 'a mandate created before the change still shows its actor'
+  end
+
+  def test_create_mandate_refuses_agent_actor_id
+    request = scoped_mandate.merge(agent: { issuerId: 'agent.example', actorId: 'assistant-01' })
+    [-> { @identity.agent_mandates.create(request) }, -> { @identity.agent_mandates.create_confirmation_challenge(request) },
+     -> { @identity.agent_mandates.create(scoped_mandate.merge(agent: { issuer_id: 'agent.example', actor_id: 'assistant-01' })) }].each do |call|
+      error = assert_raises(Lunixi::ConfigurationError, &call)
+      assert_equal "agent.actorId is not supported: a mandate is granted to the publisher's agent (agent.issuerId).", error.message
+      refute_includes error.message, 'assistant-01'
+    end
+    assert_empty sent
   end
 
   def test_create_mandate_refuses_bad_limits_and_fields_before_sending
@@ -254,10 +267,13 @@ class IdentityAgentsTest < Minitest::Test # rubocop:disable Metrics/ClassLength 
   end
 
   def test_action_catalog_constants
-    assert_equal 1, Lunixi::IDENTITY_AGENT_ACTION_CATALOG_VERSION
-    assert_equal 13, Lunixi::IDENTITY_AGENT_ACTION_FAMILIES.length
-    assert_equal 70, Lunixi::IDENTITY_AGENT_ACTIONS.length
-    assert_equal %w[account.balance_read support.document_request], [Lunixi::IDENTITY_AGENT_ACTIONS.first, Lunixi::IDENTITY_AGENT_ACTIONS.last]
+    assert_equal 2, Lunixi::IDENTITY_AGENT_ACTION_CATALOG_VERSION
+    assert_equal 14, Lunixi::IDENTITY_AGENT_ACTION_FAMILIES.length
+    assert_equal 'auth', Lunixi::IDENTITY_AGENT_ACTION_FAMILIES.last
+    assert_equal 76, Lunixi::IDENTITY_AGENT_ACTIONS.length
+    assert_equal %w[account.balance_read support.document_request], [Lunixi::IDENTITY_AGENT_ACTIONS.first, Lunixi::IDENTITY_AGENT_ACTIONS[69]]
+    assert_equal %w[auth.login auth.token_refresh auth.logout auth.signup auth.password_reset auth.session_list], Lunixi::IDENTITY_AGENT_ACTIONS.last(6)
+    assert_equal %w[money_movement commitment setting_change data_read access], Lunixi::IDENTITY_AGENT_ACTION_NATURES
     assert_equal Lunixi::IDENTITY_AGENT_ACTIONS, Lunixi::IDENTITY_AGENT_ACTIONS.uniq
     Lunixi::IDENTITY_AGENT_ACTIONS.each do |code|
       assert_match Lunixi::IdentityAgentRequest::ACTION_CODE, code
@@ -681,13 +697,13 @@ class IdentityAgentsTest < Minitest::Test # rubocop:disable Metrics/ClassLength 
     assert_equal %w[sha-256 sha-512], Lunixi::IDENTITY_AGENT_CONTENT_DIGEST_ALGORITHMS
     assert_equal 17, Lunixi::IDENTITY_AGENT_CONFIRMATION_REASON_CODES.length
     assert_equal 7, Lunixi::IDENTITY_AGENT_CONTENT_DIGEST_REASON_CODES.length
-    assert_equal 'confirmation_required', Lunixi::IDENTITY_AGENT_MANDATE_REASON_CODES.last
-    assert_equal %w[confirmation_required confirmation_invalid], Lunixi::IDENTITY_AGENT_RESERVATION_OUTCOMES.last(3).first(2)
+    assert_equal 'confirmation_required', Lunixi::IDENTITY_AGENT_MANDATE_REASON_CODES[25]
+    assert_equal %w[confirmation_required confirmation_invalid], Lunixi::IDENTITY_AGENT_RESERVATION_OUTCOMES[7, 2]
     assert_includes Lunixi::IDENTITY_AGENT_RESERVATION_COMMIT_FIELDS, 'confirmation'
     assert_includes Lunixi::IDENTITY_AGENT_MANDATE_CREATE_FIELDS, 'confirmation'
     assert_equal %w[contentDigest bodyDigest], Lunixi::IDENTITY_AGENT_HTTP_SIGNATURE_FIELDS.last(2)
     assert_equal %w[type challengeId credentialId clientDataJSON authenticatorData signature], Lunixi::IDENTITY_AGENT_CONFIRMATION_FIELDS
-    assert_equal 28, Lunixi::IdentityAgentErrorCode.constants.length
+    assert_equal 49, Lunixi::IdentityAgentErrorCode.constants.length
   end
 
   def test_confirm_reservation # rubocop:disable Metrics/MethodLength -- one end-to-end scenario
@@ -750,6 +766,6 @@ class IdentityAgentsTest < Minitest::Test # rubocop:disable Metrics/ClassLength 
     assert_equal ['POST', '/api/v1/identity/agents/reservations/:reservationId/confirm', %w[confirmation idempotencyKey], 'none'],
                  routes.fetch('confirmAgentReservation').values_at('method', 'path', 'required', 'idempotencyKey')
     assert_equal %w[confirmation idempotencyKey], Lunixi::IDENTITY_AGENT_RESERVATION_CONFIRM_FIELDS
-    assert_equal 'confirmed', Lunixi::IDENTITY_AGENT_RESERVATION_OUTCOMES.last
+    assert_equal 'confirmed', Lunixi::IDENTITY_AGENT_RESERVATION_OUTCOMES[9]
   end
 end

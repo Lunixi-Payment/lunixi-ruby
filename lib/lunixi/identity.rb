@@ -1,5 +1,7 @@
 # frozen_string_literal: true
 
+require 'securerandom'
+
 module Lunixi
   # Identity signals (/api/v1/identity, client.identity).
   #
@@ -18,6 +20,9 @@ module Lunixi
   # confirming a mandate or a held amount. All three accept an API key only.
   class Identity
     NESTED_FIELDS = %w[customer device session source account metadata].freeze
+
+    # Longest requestNonce the gateway accepts.
+    REQUEST_NONCE_MAX_LENGTH = 200
 
     attr_reader :agents, :agent_mandates, :agent_confirmation_keys
 
@@ -45,13 +50,19 @@ module Lunixi
     end
 
     # Synchronous analysis: { subjectType?, subjectId?, productContext?, integrationMode?, customer?,
-    # device?, session?, source?, account?, metadata?, paymentId? }. Returns { traceId, analysisStatus,
-    # riskFlags, reasonCodes, identitySnapshot, ... }.
+    # device?, session?, source?, account?, metadata?, paymentId?, requestNonce? }. Returns { traceId,
+    # analysisStatus, riskFlags, reasonCodes, identitySnapshot, ... }.
+    #
+    # Replay protection: the server refuses a synchronous analysis without requestNonce
+    # (identity.analysis.nonce_required). Without one the SDK generates a random nonce for the call (32 hex
+    # characters); every attempt of the call sends the same nonce, so a repeat gets the stored result. Give
+    # your own (1-200 characters) to repeat a call yourself; a nonce reused with a different body is refused
+    # (identity.analysis.nonce_reuse).
     def analyze_sync(request)
       @routes.data('analyzeSync', body: analyze_body(request))
     end
 
-    # Queues the analysis and returns the traceId at once.
+    # Queues the analysis and returns the traceId at once. Sends requestNonce like analyze_sync.
     def analyze(request)
       @routes.data('analyze', body: analyze_body(request))
     end
@@ -98,7 +109,20 @@ module Lunixi
       end
       raise ConfigurationError, 'subjectType and subjectId go together.' unless body.key?('subjectType') == body.key?('subjectId')
 
+      body['requestNonce'] = request_nonce(body['requestNonce'])
       body
+    end
+
+    # The caller's nonce (checked, never echoed in an error) or a new random one. Generated once per SDK
+    # call, before the transport, so a repeated attempt carries the same nonce and the server answers it
+    # idempotently.
+    def request_nonce(value)
+      return SecureRandom.hex(16) if value.nil?
+      unless value.is_a?(String) && !value.strip.empty? && value.length <= REQUEST_NONCE_MAX_LENGTH
+        raise ConfigurationError, "requestNonce must be a non-blank string of at most #{REQUEST_NONCE_MAX_LENGTH} characters."
+      end
+
+      value
     end
   end
 end
