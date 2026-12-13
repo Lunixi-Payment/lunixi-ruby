@@ -171,8 +171,8 @@ class WalletTest < Minitest::Test
     transport = RecordingTransport.new do
       response(200, { 'data' => { 'feeAmount' => '500', 'taxTotal' => '0', 'totalCharge' => '500', 'amountTooLow' => true } })
     end
-    quote = client(transport: transport).wallet.fees.quote({ programId: 'prog_1', operationType: Lunixi::WalletFeeOperationType::TOPUP_CARD,
-                                                              currency: 'TRY', amount: '300' })
+    fees = client(transport: transport).wallet.fees
+    quote = fees.quote({ programId: 'prog_1', operationType: Lunixi::WalletFeeOperationType::TOPUP_CARD, currency: 'TRY', amount: '300' })
     assert_same true, quote['amountTooLow']
     assert_equal 'WALLET_TOPUP_AMOUNT_TOO_LOW', Lunixi::WalletFeeErrorCode::TOPUP_AMOUNT_TOO_LOW
   end
