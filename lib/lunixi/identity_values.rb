@@ -7,7 +7,7 @@ module Lunixi # rubocop:disable Metrics/ModuleLength -- one constant group per c
 
   # Body of analyze / analyze_sync; the nested objects are forwarded as given.
   IDENTITY_ANALYZE_FIELDS = %w[subjectType subjectId productContext integrationMode customer device session source account metadata
-                               paymentId requestNonce].freeze
+                               paymentId requestNonce telemetry].freeze
 
   # Body of agents.verify. The idempotency key travels in the body (idempotencyKey), not as an
   # Idempotency-Key header.

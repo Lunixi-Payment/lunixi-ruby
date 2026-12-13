@@ -39,8 +39,10 @@ class IdentityTest < Minitest::Test
     refute_equal first, second
     refute request.key?(:requestNonce)
 
-    @identity.analyze_sync({ paymentId: 'pay_1', request_nonce: 'nonce-fixture-1' })
-    assert_equal 'nonce-fixture-1', sent_json(api_calls(@transport).fetch(2))['requestNonce']
+    @identity.analyze_sync({ paymentId: 'pay_1', request_nonce: 'nonce-fixture-1', telemetry: { agentSignals: { schemaVersion: 1 } } })
+    sent = sent_json(api_calls(@transport).fetch(2))
+    assert_equal 'nonce-fixture-1', sent['requestNonce']
+    assert_equal({ 'agentSignals' => { 'schemaVersion' => 1 } }, sent['telemetry'])
   end
 
   def test_a_bad_request_nonce_is_refused_before_sending
