@@ -280,6 +280,34 @@ lunixi.wallet.transfers.complete_w2w(step['operationId'], { endUserId: end_user_
 
 Money moves in two steps: `initiate_*` reserves the limit, `complete_*` commits it with the same `integrityHash` and `nonce` (the SDK puts `operationId` in the body). Lists return `Lunixi::ListPage` (`items`, `next_cursor`, `has_more?`); `iterate` walks every page. `qr.image` returns the image bytes. `end_users.freeze_end_user(end_user_id, ...)` freezes an end user (named so that `Object#freeze` keeps its meaning).
 
+### Fee rules
+
+Fee rules: quote with the customer (`endUserId`, and `rail` / `recipientType` / `merchantEndUserId` when the rule depends on them) and show the fee with its reason: `appliedRuleName` (the name you gave the rule in the panel, customer-facing), `resultKind` and the remaining free allowance (`allowance`: `unit`, `period`, `limit`, `remaining`). Send the quote's `feeQuoteToken` back when starting the operation: if the fee changed before the customer confirmed (a rule or schedule changed, the allowance was used, or the token is older than 10 minutes), the gateway refuses the start (400 `WALLET_VALIDATION` "… re-quote required", or `WALLET_INTEGRITY_INVALID` for an altered token) and no money moves. Quote again, show the new fee and ask the customer to confirm again with a new key; never retry silently. Operations carry `initiationChannel`, `feeRuleName` and `feeResultKind`. `ApiError` still carries no gateway message: the SDK reads it only to set `reason` to `fee_requote_required` for this refusal, and `Lunixi::WalletFeeErrorCode.requote_required_error?(error)` checks both codes. A 422 `WALLET_BULK_INSUFFICIENT_FUNDS` keeps its amounts in `details`.
+
+Card spending quote (`operationType` `CARD_AUTH`): send the optional `merchantCode` (the merchant's 4-digit category code), `spendRegion` (`DOMESTIC`, `INTERNATIONAL`) and `cardEntryMode` (`CONTACTLESS`, `CHIP`, `ECOMMERCE`, `OTHER`) to get the fee a real card spend would be charged. A field you leave out counts as not provided with the spend: a fee rule that looks at it does not apply. With any other `operationType` the gateway refuses these fields (400 `WALLET_VALIDATION`). Values: `Lunixi::WalletFeeSpendRegion`, `Lunixi::WalletFeeCardEntryMode`.
+
+Card top-up quote (`operationType` `TOPUP_CARD`): the card is charged the amount, and the fee and its tax come out of the money added to the wallet. When fee + tax is not less than the amount the quote carries `amountTooLow: true`, and starting that top-up is refused before the card is charged (422 `WALLET_TOPUP_AMOUNT_TOO_LOW`, `Lunixi::WalletFeeErrorCode::TOPUP_AMOUNT_TOO_LOW`): ask the customer for a higher amount. `amountTooLow` is `false` for every other movement; a gateway that does not send it yet means `false`.
+
+```ruby
+quote = lunixi.wallet.fees.quote({ programId: program_id, operationType: Lunixi::WalletFeeOperationType::W2IBAN_WITHDRAW,
+                                   currency: 'TRY', amount: '50000', endUserId: end_user_id, rail: Lunixi::WalletFeeRail::FAST })
+# show feeAmount + taxTotal, appliedRuleName, allowance
+begin
+  lunixi.wallet.transfers.initiate_w2_iban(iban_transfer.merge(feeQuoteToken: quote['feeQuoteToken']), idempotency_key: init_key)
+rescue Lunixi::ApiError => e
+  raise unless Lunixi::WalletFeeErrorCode.requote_required_error?(e)
+
+  # the fee changed: quote again, show the new fee, ask again (new key)
+end
+
+# what a card spend would cost (card spending only)
+card_quote = lunixi.wallet.fees.quote({ programId: program_id, operationType: Lunixi::WalletFeeOperationType::CARD_AUTH,
+                                        currency: 'TRY', amount: '50000', endUserId: end_user_id, merchantCode: '5411',
+                                        spendRegion: Lunixi::WalletFeeSpendRegion::INTERNATIONAL,
+                                        cardEntryMode: Lunixi::WalletFeeCardEntryMode::CONTACTLESS })
+```
+
+
 ### Customer session and portal
 
 An end user created with `customerContact: { email: }` (requires `externalCustomerId` and `accountType: 'PERSONAL'`; the address is pinned for good) can open a merchant-vouched customer session. The key needs `wallet:customer-session:create`; a missing permission is 403 `auth.permission.forbidden`. The code goes to the pinned contact over the channel the platform picks: there is no channel parameter.

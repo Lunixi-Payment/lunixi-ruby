@@ -155,7 +155,18 @@ module Lunixi
       @invoker = invoker
     end
 
-    # The fee, tax and total charge an operation would cost.
+    # The fee, tax and total charge an operation would cost, and why. Optional endUserId, rail,
+    # recipientType, merchantEndUserId apply the customer's fee rules; the answer adds appliedRuleKey,
+    # appliedRuleName, resultKind (WalletFeeResultKind), tariffFee, clamp, allowance and, with endUserId,
+    # a signed feeQuoteToken to send back when starting the operation.
+    #
+    # Card spending (operationType CARD_AUTH): the optional merchantCode (4 digits), spendRegion
+    # (WalletFeeSpendRegion) and cardEntryMode (WalletFeeCardEntryMode) give the fee a real card spend
+    # would be charged; a field left out counts as not provided with the spend. With another
+    # operationType the gateway refuses them (400 WALLET_VALIDATION).
+    #
+    # Card top-up (TOPUP_CARD): amountTooLow is true when fee + tax is not less than the amount; starting
+    # that top-up is refused (422 WalletFeeErrorCode::TOPUP_AMOUNT_TOO_LOW, the card is not charged).
     def quote(request)
       @invoker.data('quoteFees', body: request)
     end
@@ -163,8 +174,9 @@ module Lunixi
 
   # wallet.transfers: money moves in two steps. initiate_* reserves the limit and answers
   # { operationId, integrityHash, nonce, otpRequired, ... }; complete_* with the same integrityHash and
-  # nonce (and the OTP when otpRequired) commits it. Quote first to show the fee; pass its
-  # scheduleVersionId to initiate_* to hold that fee. complete_* puts operationId in the body itself.
+  # nonce (and the OTP when otpRequired) commits it. Quote first to show the fee; send its feeQuoteToken
+  # back to initiate_* to hold that fee (scheduleVersionId keeps working; a refusal because the fee changed:
+  # WalletFeeErrorCode.requote_required?). complete_* puts operationId in the body itself.
   class WalletTransfers
     def initialize(invoker)
       @invoker = invoker

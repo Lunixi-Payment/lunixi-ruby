@@ -281,12 +281,20 @@ module Lunixi
                     end
       error = error_class.new(status: response.status, code: payload['code'],
                               request_id: response.headers['x-request-id'] || response.headers['X-Request-Id'],
-                              retry_after: response.headers['retry-after'], details: payload['details'])
+                              retry_after: response.headers['retry-after'], details: payload['details'],
+                              reason: fee_requote_reason(payload))
       # Running split sessions are successful protocol responses, not completed payments.
       running = %w[COMPOSING AUTHORIZING AWAITING_3DS AWAITING_ACTION AWAITING_CREDIT_APPROVAL AWAITING_REPLACEMENT_CARD AUTHORIZED CAPTURING]
       return payload if running_split && response.status == 400 && running.include?(payload['code']) && payload.dig('data', 'splitPaymentId').is_a?(String)
 
       raise error
+    end
+
+    # The gateway message is read only to classify this one refusal; it is not kept.
+    def fee_requote_reason(payload)
+      return nil unless payload['code'] == WalletFeeErrorCode::VALIDATION && payload['message'].is_a?(String)
+
+      WalletFeeErrorCode::REQUOTE_MESSAGE.match?(payload['message']) ? ApiError::REASON_FEE_REQUOTE_REQUIRED : nil
     end
   end
 end

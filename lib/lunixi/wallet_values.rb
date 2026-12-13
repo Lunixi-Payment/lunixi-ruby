@@ -56,6 +56,238 @@ module Lunixi
     ALL = [ACTIVE, ARCHIVED].freeze
   end
 
+  # Movements a fee can be defined for (operationType of wallet.fees.quote). Card spending (CARD_AUTH) is charged on the authorisation.
+  module WalletFeeOperationType
+    W2W_TRANSFER = 'W2W_TRANSFER'
+    W2IBAN_WITHDRAW = 'W2IBAN_WITHDRAW'
+    WITHDRAW_BANK = 'WITHDRAW_BANK'
+    TOPUP_CARD = 'TOPUP_CARD'
+    TOPUP_AGENT = 'TOPUP_AGENT'
+    PAYMENT_BUY = 'PAYMENT_BUY'
+    BILL_PAY = 'BILL_PAY'
+    CASHOUT_ATM = 'CASHOUT_ATM'
+    CASHOUT_QR = 'CASHOUT_QR'
+    TOPUP_TRANSFER = 'TOPUP_TRANSFER'
+    BULK_PAYOUT_WALLET = 'BULK_PAYOUT_WALLET'
+    BULK_PAYOUT_IBAN = 'BULK_PAYOUT_IBAN'
+    CRYPTO_SWAP = 'CRYPTO_SWAP'
+    CRYPTO_TRANSFER = 'CRYPTO_TRANSFER'
+    CARD_AUTH = 'CARD_AUTH'
+    ALL = [
+      W2W_TRANSFER,
+      W2IBAN_WITHDRAW,
+      WITHDRAW_BANK,
+      TOPUP_CARD,
+      TOPUP_AGENT,
+      PAYMENT_BUY,
+      BILL_PAY,
+      CASHOUT_ATM,
+      CASHOUT_QR,
+      TOPUP_TRANSFER,
+      BULK_PAYOUT_WALLET,
+      BULK_PAYOUT_IBAN,
+      CRYPTO_SWAP,
+      CRYPTO_TRANSFER,
+      CARD_AUTH
+    ].freeze
+  end
+
+  # operationType of an operation.
+  module WalletOperationType
+    W2W_TRANSFER = 'W2W_TRANSFER'
+    W2IBAN_WITHDRAW = 'W2IBAN_WITHDRAW'
+    WITHDRAW_BANK = 'WITHDRAW_BANK'
+    TOPUP_CARD = 'TOPUP_CARD'
+    TOPUP_TRANSFER = 'TOPUP_TRANSFER'
+    TOPUP_AGENT = 'TOPUP_AGENT'
+    TOPUP_REFUND = 'TOPUP_REFUND'
+    PAYMENT_BUY = 'PAYMENT_BUY'
+    REFUND_CREDIT = 'REFUND_CREDIT'
+    CASHOUT_ATM = 'CASHOUT_ATM'
+    CASHOUT_QR = 'CASHOUT_QR'
+    BILL_PAY = 'BILL_PAY'
+    CRYPTO_SWAP = 'CRYPTO_SWAP'
+    CARD_AUTH = 'CARD_AUTH'
+    FEE_GOODWILL_CREDIT = 'FEE_GOODWILL_CREDIT'
+    ALL = [
+      W2W_TRANSFER,
+      W2IBAN_WITHDRAW,
+      WITHDRAW_BANK,
+      TOPUP_CARD,
+      TOPUP_TRANSFER,
+      TOPUP_AGENT,
+      TOPUP_REFUND,
+      PAYMENT_BUY,
+      REFUND_CREDIT,
+      CASHOUT_ATM,
+      CASHOUT_QR,
+      BILL_PAY,
+      CRYPTO_SWAP,
+      CARD_AUTH,
+      FEE_GOODWILL_CREDIT
+    ].freeze
+  end
+
+  # resultKind of a fee quote and feeResultKind of an operation.
+  module WalletFeeResultKind
+    NO_TARIFF = 'NO_TARIFF'
+    TARIFF = 'TARIFF'
+    OWN_FEE = 'OWN_FEE'
+    DISCOUNT = 'DISCOUNT'
+    FREE = 'FREE'
+    ALLOWANCE = 'ALLOWANCE'
+    ALL = [NO_TARIFF, TARIFF, OWN_FEE, DISCOUNT, FREE, ALLOWANCE].freeze
+  end
+
+  # feeReason the customer portal returns (no internal rule key).
+  module WalletFeeReason
+    NO_FEE = 'NO_FEE'
+    TARIFF = 'TARIFF'
+    OWN_FEE = 'OWN_FEE'
+    DISCOUNT = 'DISCOUNT'
+    FREE = 'FREE'
+    ALLOWANCE = 'ALLOWANCE'
+    ALL = [NO_FEE, TARIFF, OWN_FEE, DISCOUNT, FREE, ALLOWANCE].freeze
+  end
+
+  # rail of a fee quote (IBAN transfer / bank withdrawal).
+  module WalletFeeRail
+    FAST = 'FAST'
+    EFT = 'EFT'
+    HAVALE = 'HAVALE'
+    ALL = [FAST, EFT, HAVALE].freeze
+  end
+
+  # recipientType of a fee quote (wallet-to-wallet transfer).
+  module WalletFeeRecipientType
+    PERSONAL = 'PERSONAL'
+    BUSINESS = 'BUSINESS'
+    ALL = [PERSONAL, BUSINESS].freeze
+  end
+
+  # spendRegion of a card spending (CARD_AUTH) fee quote.
+  module WalletFeeSpendRegion
+    DOMESTIC = 'DOMESTIC'
+    INTERNATIONAL = 'INTERNATIONAL'
+    ALL = [DOMESTIC, INTERNATIONAL].freeze
+  end
+
+  # cardEntryMode of a card spending (CARD_AUTH) fee quote: how the card was used.
+  module WalletFeeCardEntryMode
+    CONTACTLESS = 'CONTACTLESS'
+    CHIP = 'CHIP'
+    ECOMMERCE = 'ECOMMERCE'
+    OTHER = 'OTHER'
+    ALL = [CONTACTLESS, CHIP, ECOMMERCE, OTHER].freeze
+  end
+
+  # clamp of a fee quote: raised to the minimum or cut to the maximum.
+  module WalletFeeClamp
+    MIN = 'MIN'
+    MAX = 'MAX'
+    ALL = [MIN, MAX].freeze
+  end
+
+  # Unit of a free allowance: movements or a minor-unit amount.
+  module WalletFeeAllowanceUnit
+    COUNT = 'COUNT'
+    AMOUNT = 'AMOUNT'
+    ALL = [COUNT, AMOUNT].freeze
+  end
+
+  # Period of a free allowance.
+  module WalletFeeAllowancePeriod
+    DAY = 'DAY'
+    WEEK = 'WEEK'
+    MONTH = 'MONTH'
+    YEAR = 'YEAR'
+    LIFETIME = 'LIFETIME'
+    ALL = [DAY, WEEK, MONTH, YEAR, LIFETIME].freeze
+  end
+
+  # initiationChannel of an operation: where it was started (set by the gateway).
+  module WalletInitiationChannel
+    APP = 'APP'
+    API = 'API'
+    PANEL = 'PANEL'
+    QR_MERCHANT = 'QR_MERCHANT'
+    QR_P2P = 'QR_P2P'
+    TERMINAL = 'TERMINAL'
+    CPM = 'CPM'
+    INVOICE = 'INVOICE'
+    AGENT = 'AGENT'
+    ATM = 'ATM'
+    CARD_NETWORK = 'CARD_NETWORK'
+    BANK_INBOUND = 'BANK_INBOUND'
+    BULK = 'BULK'
+    SYSTEM = 'SYSTEM'
+    ALL = [APP, API, PANEL, QR_MERCHANT, QR_P2P, TERMINAL, CPM, INVOICE, AGENT, ATM, CARD_NETWORK, BANK_INBOUND, BULK, SYSTEM].freeze
+  end
+
+  # feeStatus of a card spend (portal card movements): NONE no fee; RESERVED the authorisation is open, the
+  # reserved fee is shown; CHARGED the spend cleared, the fee taken is shown; RETURNED declined, reversed or
+  # expired - the reserved fee is shown and totalCharge is "0".
+  module WalletCardFeeStatus
+    NONE = 'NONE'
+    RESERVED = 'RESERVED'
+    CHARGED = 'CHARGED'
+    RETURNED = 'RETURNED'
+    ALL = [NONE, RESERVED, CHARGED, RETURNED].freeze
+  end
+
+  # A fee refund credit (operationType FEE_GOODWILL_CREDIT) carries paymentPurpose FEE_REFUND:<movement> and
+  # destinationRef = the record the fee was taken on.
+  module WalletFeeRefund
+    PURPOSE_PREFIX = 'FEE_REFUND:'
+    MOVEMENT = /\A[A-Z0-9_]{1,48}\z/
+
+    # FEE_REFUND:CASHOUT_ATM -> CASHOUT_ATM; nil for any other purpose.
+    def self.movement_of(payment_purpose)
+      value = payment_purpose.to_s.strip
+      return nil unless value.start_with?(PURPOSE_PREFIX)
+
+      movement = value.delete_prefix(PURPOSE_PREFIX)
+      MOVEMENT.match?(movement) ? movement : nil
+    end
+  end
+
+  # Fee related error codes of the wallet routes.
+  module WalletFeeErrorCode
+    # 400; with a "quote expired: ... re-quote required" message the fee changed since the quote.
+    VALIDATION = 'WALLET_VALIDATION'
+    # 400: the feeQuoteToken sent back was altered or is not readable. Quote again.
+    QUOTE_INVALID = 'WALLET_INTEGRITY_INVALID'
+    # 422: a bulk payout with fees whose balance does not cover amounts + fees + taxes.
+    BULK_INSUFFICIENT_FUNDS = 'WALLET_BULK_INSUFFICIENT_FUNDS'
+    # 422: a card top-up whose fee + tax is not less than the amount, so nothing would reach the wallet. The card
+    # is not charged; ask for a higher amount (the fee quote flags it with amountTooLow).
+    TOPUP_AMOUNT_TOO_LOW = 'WALLET_TOPUP_AMOUNT_TOO_LOW'
+    # The customer's free allowance was used up by another operation.
+    ALLOWANCE_EXHAUSTED = 'WALLET_FEE_ALLOWANCE_EXHAUSTED'
+    # details of 422 BULK_INSUFFICIENT_FUNDS (ApiError#details): minor-unit amounts in the batch currency.
+    BULK_INSUFFICIENT_FUNDS_DETAIL_FIELDS = %w[requiredMinor availableMinor shortfallMinor amountMinor feeTotalMinor
+                                               taxTotalMinor currency].freeze
+    REQUOTE_MESSAGE = /quote expired:.*re-quote required/i
+
+    # True when an initiate_* call was refused because the fee shown to the customer is no longer the fee
+    # that would be charged (the fee changed, the feeQuoteToken expired after 10 minutes, or it belongs to
+    # another request). Quote again, show the new fee and ask the customer to confirm again; do not retry
+    # silently. Lunixi::ApiError carries no gateway message (by design): use requote_required_error? on a
+    # raised error, which reads the safe ApiError#reason the client sets for this refusal.
+    def self.requote_required?(code, message = nil)
+      return true if code == QUOTE_INVALID
+
+      code == VALIDATION && message.is_a?(String) && REQUOTE_MESSAGE.match?(message)
+    end
+
+    # The same check on a raised Lunixi::ApiError.
+    def self.requote_required_error?(error)
+      return false unless error.is_a?(Lunixi::ApiError)
+
+      error.code == QUOTE_INVALID || (error.code == VALIDATION && error.reason == ApiError::REASON_FEE_REQUOTE_REQUIRED)
+    end
+  end
+
   # Merchant-vouched customer session (/api/v1/wallet/customer-sessions). The code goes to the contact
   # pinned when the end user was created (customerContact); the channel is the platform's notification
   # policy and is never sent by the merchant.

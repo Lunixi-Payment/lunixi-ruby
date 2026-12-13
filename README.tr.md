@@ -271,6 +271,33 @@ lunixi.wallet.transfers.complete_w2w(step['operationId'], { endUserId: end_user_
 
 Para iki adımda hareket eder: `initiate_*` limiti ayırır, `complete_*` aynı `integrityHash` ve `nonce` ile kesinleştirir (SDK `operationId` değerini gövdeye koyar). Listeler `Lunixi::ListPage` döndürür (`items`, `next_cursor`, `has_more?`); `iterate` bütün sayfaları gezer. `qr.image` görsel baytlarını döndürür. `end_users.freeze_end_user(end_user_id, ...)` bir son kullanıcıyı dondurur (`Object#freeze` anlamını korusun diye bu adı taşır).
 
+### Ücret kuralları
+
+Ücret kuralları: teklifi müşteriyle alın (`endUserId`; kural bunlara bakıyorsa `rail` / `recipientType` / `merchantEndUserId`) ve ücreti nedeniyle gösterin: `appliedRuleName` (kurala panelde verdiğiniz ad, müşteriye dönük metin), `resultKind` ve kalan ücretsiz hak (`allowance`: `unit`, `period`, `limit`, `remaining`). İşlemi başlatırken teklifteki `feeQuoteToken` değerini geri gönderin: müşteri onaylamadan önce ücret değiştiyse (kural ya da tarife değişti, hak kullanıldı ya da belge 10 dakikadan eski) gateway başlatmayı reddeder (400 `WALLET_VALIDATION` "… re-quote required"; değiştirilmiş belgede `WALLET_INTEGRITY_INVALID`) ve para hareket etmez. Yeniden teklif alın, yeni ücreti gösterin ve müşteriden yeni anahtarla yeniden onay isteyin; sessizce yeniden denemeyin. İşlemler `initiationChannel`, `feeRuleName` ve `feeResultKind` taşır. `ApiError` gateway mesajını yine taşımaz: SDK mesajı yalnız bu reddi sınıflamak için okur (`reason` = `fee_requote_required`); `Lunixi::WalletFeeErrorCode.requote_required_error?(error)` iki kodu da tanır. 422 `WALLET_BULK_INSUFFICIENT_FUNDS` tutarları `details` içindedir.
+
+Kart harcaması teklifi (`operationType` `CARD_AUTH`): gerçek bir kart harcamasında alınacak ücreti görmek için isteğe bağlı `merchantCode` (işyeri kodu, 4 rakam), `spendRegion` (`DOMESTIC`, `INTERNATIONAL`) ve `cardEntryMode` (`CONTACTLESS`, `CHIP`, `ECOMMERCE`, `OTHER`) alanlarını gönderin. Göndermediğiniz alan harcamada bilgi gelmemiş sayılır: o alana bakan ücret kuralı uygulanmaz. Başka bir `operationType` ile gateway bu alanları reddeder (400 `WALLET_VALIDATION`). Değerler: `Lunixi::WalletFeeSpendRegion`, `Lunixi::WalletFeeCardEntryMode`.
+
+Kartla yükleme teklifi (`operationType` `TOPUP_CARD`): karttan yükleme tutarı çekilir, ücret ve vergisi cüzdana geçen tutardan düşer. Ücret + vergi tutardan küçük değilse teklif `amountTooLow: true` taşır ve bu tutarla yükleme, kart çekilmeden reddedilir (422 `WALLET_TOPUP_AMOUNT_TOO_LOW`, `Lunixi::WalletFeeErrorCode::TOPUP_AMOUNT_TOO_LOW`): müşteriden daha yüksek bir tutar isteyin. Diğer hareketlerde `amountTooLow` her zaman `false` olur; alanı henüz göndermeyen gateway için `false` sayın.
+
+```ruby
+quote = lunixi.wallet.fees.quote({ programId: program_id, operationType: Lunixi::WalletFeeOperationType::W2IBAN_WITHDRAW,
+                                   currency: 'TRY', amount: '50000', endUserId: end_user_id, rail: Lunixi::WalletFeeRail::FAST })
+begin
+  lunixi.wallet.transfers.initiate_w2_iban(iban_transfer.merge(feeQuoteToken: quote['feeQuoteToken']), idempotency_key: init_key)
+rescue Lunixi::ApiError => e
+  raise unless Lunixi::WalletFeeErrorCode.requote_required_error?(e)
+
+  # ücret değişti: yeniden teklif, yeni ücreti göster, yeniden onay (yeni anahtar)
+end
+
+# bir kart harcamasının ücreti (yalnız kart harcaması)
+card_quote = lunixi.wallet.fees.quote({ programId: program_id, operationType: Lunixi::WalletFeeOperationType::CARD_AUTH,
+                                        currency: 'TRY', amount: '50000', endUserId: end_user_id, merchantCode: '5411',
+                                        spendRegion: Lunixi::WalletFeeSpendRegion::INTERNATIONAL,
+                                        cardEntryMode: Lunixi::WalletFeeCardEntryMode::CONTACTLESS })
+```
+
+
 ### Müşteri oturumu ve portal
 
 `customerContact: { email: }` ile oluşturulan son kullanıcı (`externalCustomerId` ve `accountType: 'PERSONAL'` gerekir; adres kalıcı olarak sabitlenir) tüccar onaylı bir müşteri oturumu açabilir. Anahtarın `wallet:customer-session:create` yetkisi olmalıdır; eksik yetki 403 `auth.permission.forbidden` döner. Kod, platformun seçtiği kanaldan sabitlenen adrese gider; kanal parametresi yoktur.

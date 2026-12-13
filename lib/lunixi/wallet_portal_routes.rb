@@ -28,6 +28,7 @@ module Lunixi # rubocop:disable Metrics/ModuleLength -- one row per catalog rout
     'currency' => portal_currency,
     'paymentPurpose' => portal_text.call(64),
     'scheduleVersionId' => portal_text.call(64),
+    'feeQuoteToken' => portal_text.call(2048),
     'locale' => portal_text.call(8)
   }.freeze
   # Every path below is relative to /api/portal/v1/wallet.
@@ -83,7 +84,7 @@ module Lunixi # rubocop:disable Metrics/ModuleLength -- one row per catalog rout
     'initiateW2W' => portal_route.call('POST', '/me/transfers/w2w',
                                        idempotency_key: true, required: %w[sourceWalletAccountId amount currency],
                                        optional: %w[easyAddressResolutionId destinationWalletNo destinationPhone paymentPurpose scheduleVersionId
-                                                    locale],
+                                                    feeQuoteToken locale],
                                        rules: portal_transfer),
     'completeW2W' => portal_route.call('POST', '/me/transfers/w2w/:operationId/complete',
                                        idempotency_key: true, required: %w[integrityHash nonce], optional: %w[otpCode trustedActionToken],

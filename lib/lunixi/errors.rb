@@ -12,20 +12,24 @@ module Lunixi
 
   class ApiError < Error
     # The only error `details` keys kept from a gateway answer; each value is a short identifier or a number.
-    DETAIL_FIELDS = %w[field allowedOperation retryAfterSeconds].freeze
+    DETAIL_FIELDS = %w[field allowedOperation retryAfterSeconds
+                       requiredMinor availableMinor shortfallMinor amountMinor feeTotalMinor taxTotalMinor currency].freeze
+    # reason: a fixed SDK value derived from the answer, never its text.
+    REASON_FEE_REQUOTE_REQUIRED = 'fee_requote_required'
     SAFE_DETAIL = /\A[a-zA-Z0-9_.:\[\]?-]{1,200}\z/
 
     # details: the safe subset of the answer's details (DETAIL_FIELDS). idempotency_key: the key a
     # physical POS write sent, so a retry can reuse it.
-    attr_reader :status, :code, :request_id, :retry_after, :details, :idempotency_key
+    attr_reader :status, :code, :request_id, :retry_after, :details, :idempotency_key, :reason
 
-    def initialize(status:, code: nil, request_id: nil, retry_after: nil, details: nil, idempotency_key: nil, message: nil)
+    def initialize(status:, code: nil, request_id: nil, retry_after: nil, details: nil, idempotency_key: nil, message: nil, reason: nil)
       @status = status
       @code = safe_identifier(code)
       @request_id = safe_identifier(request_id)
       @retry_after = retry_after
       @details = self.class.safe_details(details)
       @idempotency_key = idempotency_key
+      @reason = reason
       super(message || "Lunixi request failed (HTTP #{status})")
     end
 

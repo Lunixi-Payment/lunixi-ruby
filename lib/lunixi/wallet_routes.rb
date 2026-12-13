@@ -4,7 +4,7 @@ module Lunixi # rubocop:disable Metrics/ModuleLength -- one row per catalog rout
   wallet_page = %w[limit cursor].freeze
   money_move = %w[endUserId sourceWalletAccountId amount currency].freeze
   iban_move = %w[endUserId sourceWalletAccountId beneficiaryName iban amount currency].freeze
-  initiate_extra = %w[scheduleVersionId otpDestination otpChannel locale].freeze
+  initiate_extra = %w[scheduleVersionId feeQuoteToken otpDestination otpChannel locale].freeze
   complete_required = %w[endUserId operationId integrityHash nonce].freeze
   complete_optional = %w[otpCode trustedActionToken].freeze
   # Every path below is relative to /api/v1/wallet.
@@ -57,7 +57,12 @@ module Lunixi # rubocop:disable Metrics/ModuleLength -- one row per catalog rout
     'offboardCorporateEmployees' => route.call('POST', '/corporate-accounts/:corporateAccountId/employees/offboard',
                                                idempotency_key: true, required: %w[rows], optional: %w[reason]),
 
-    'quoteFees' => route.call('POST', '/fees/quote', idempotency_key: false, required: %w[programId operationType currency amount], optional: %w[at]),
+    # endUserId: fee rules for this customer + a signed feeQuoteToken in the answer. rail, recipientType,
+    # merchantEndUserId: context of the fee rules. merchantCode (4 digits), spendRegion, cardEntryMode: card
+    # spending (operationType CARD_AUTH) only; the gateway refuses them otherwise.
+    'quoteFees' => route.call('POST', '/fees/quote', idempotency_key: false, required: %w[programId operationType currency amount],
+                                                     optional: %w[at endUserId rail recipientType merchantEndUserId
+                                                                  merchantCode spendRegion cardEntryMode]),
 
     'quoteW2W' => route.call('POST', '/transfers/w2w/quote',
                              idempotency_key: false, required: money_move, optional: %w[destinationWalletNo destinationPhone paymentPurpose]),

@@ -140,6 +140,93 @@ class WalletTest < Minitest::Test
     assert_empty api_calls(@transport)
   end
 
+  def test_fee_quote_takes_the_customer_and_initiate_takes_the_signed_quote_back
+    @wallet.fees.quote({ programId: 'prog_1', operationType: Lunixi::WalletFeeOperationType::W2IBAN_WITHDRAW, currency: 'TRY',
+                         amount: '50000', endUserId: END_USER, rail: Lunixi::WalletFeeRail::FAST, recipientType: 'PERSONAL',
+                         merchantEndUserId: ACCOUNT })
+    iban = transfer(amount: '50000').merge(beneficiaryName: 'Ada', iban: 'TR330006100519786457841326', feeQuoteToken: 'signed.quote')
+    @wallet.transfers.initiate_w2_iban(iban, idempotency_key: KEY)
+    @wallet.withdrawals.initiate(iban, idempotency_key: KEY)
+    calls = api_calls(@transport)
+    assert_equal 'FAST', sent_json(calls.fetch(0))['rail']
+    assert_equal END_USER, sent_json(calls.fetch(0))['endUserId']
+    assert_equal 'signed.quote', sent_json(calls.fetch(1))['feeQuoteToken']
+    assert_equal 'signed.quote', sent_json(calls.fetch(2))['feeQuoteToken']
+  end
+
+  def test_a_card_spending_quote_carries_the_merchant_code_spend_region_and_card_entry_mode
+    @wallet.fees.quote({ programId: 'prog_1', operationType: Lunixi::WalletFeeOperationType::CARD_AUTH, currency: 'TRY',
+                         amount: '50000', merchantCode: '5411', spendRegion: Lunixi::WalletFeeSpendRegion::INTERNATIONAL,
+                         cardEntryMode: Lunixi::WalletFeeCardEntryMode::CONTACTLESS })
+    body = sent_json(api_calls(@transport).fetch(0))
+    assert_equal 'CARD_AUTH', body['operationType']
+    assert_equal '5411', body['merchantCode']
+    assert_equal 'INTERNATIONAL', body['spendRegion']
+    assert_equal 'CONTACTLESS', body['cardEntryMode']
+    assert_equal %w[DOMESTIC INTERNATIONAL], Lunixi::WalletFeeSpendRegion::ALL
+    assert_equal %w[CONTACTLESS CHIP ECOMMERCE OTHER], Lunixi::WalletFeeCardEntryMode::ALL
+  end
+
+  def test_a_card_top_up_quote_flags_an_amount_the_fee_would_consume
+    transport = RecordingTransport.new do
+      response(200, { 'data' => { 'feeAmount' => '500', 'taxTotal' => '0', 'totalCharge' => '500', 'amountTooLow' => true } })
+    end
+    quote = client(transport: transport).wallet.fees.quote({ programId: 'prog_1', operationType: Lunixi::WalletFeeOperationType::TOPUP_CARD,
+                                                              currency: 'TRY', amount: '300' })
+    assert_same true, quote['amountTooLow']
+    assert_equal 'WALLET_TOPUP_AMOUNT_TOO_LOW', Lunixi::WalletFeeErrorCode::TOPUP_AMOUNT_TOO_LOW
+  end
+
+  def test_fee_values_follow_the_gateway
+    assert_equal 15, Lunixi::WalletFeeOperationType::ALL.size
+    assert_includes Lunixi::WalletFeeOperationType::ALL, 'CARD_AUTH'
+    %w[CASHOUT_ATM CASHOUT_QR TOPUP_TRANSFER BULK_PAYOUT_WALLET BULK_PAYOUT_IBAN CRYPTO_SWAP CRYPTO_TRANSFER].each do |value|
+      assert_includes Lunixi::WalletFeeOperationType::ALL, value
+    end
+    assert_includes Lunixi::WalletOperationType::ALL, 'FEE_GOODWILL_CREDIT'
+    assert_equal %w[NO_TARIFF TARIFF OWN_FEE DISCOUNT FREE ALLOWANCE], Lunixi::WalletFeeResultKind::ALL
+    assert_equal %w[NO_FEE TARIFF OWN_FEE DISCOUNT FREE ALLOWANCE], Lunixi::WalletFeeReason::ALL
+    assert_equal 14, Lunixi::WalletInitiationChannel::ALL.size
+    assert_equal 'WALLET_BULK_INSUFFICIENT_FUNDS', Lunixi::WalletFeeErrorCode::BULK_INSUFFICIENT_FUNDS
+  end
+
+  def test_a_changed_fee_asks_for_a_new_quote
+    ['quote expired: fee changed since quote — re-quote required',
+     'quote expired: fee quote is no longer valid — re-quote required',
+     'quote expired: fee schedule version changed since quote — re-quote required'].each do |message|
+      assert Lunixi::WalletFeeErrorCode.requote_required?('WALLET_VALIDATION', message), message
+    end
+    assert Lunixi::WalletFeeErrorCode.requote_required?('WALLET_INTEGRITY_INVALID')
+    refute Lunixi::WalletFeeErrorCode.requote_required?('WALLET_VALIDATION', 'amount must be positive')
+    refute Lunixi::WalletFeeErrorCode.requote_required?('WALLET_LIMIT_EXCEEDED', 'quote expired: re-quote required')
+    refute Lunixi::WalletFeeErrorCode.requote_required?('WALLET_VALIDATION')
+  end
+
+  def test_a_fee_requote_and_a_bulk_shortfall_are_read_without_keeping_the_message
+    transport = RecordingTransport.new do
+      response(400, { 'code' => 'WALLET_VALIDATION', 'message' => 'quote expired: fee changed since quote — re-quote required' })
+    end
+    wallet = client(transport: transport).wallet
+    iban = transfer(amount: '50000').merge(beneficiaryName: 'Ada', iban: 'TR330006100519786457841326', feeQuoteToken: 'signed.quote')
+    error = assert_raises(Lunixi::ApiError) { wallet.transfers.initiate_w2_iban(iban, idempotency_key: KEY) }
+    assert_equal 'fee_requote_required', error.reason
+    assert Lunixi::WalletFeeErrorCode.requote_required_error?(error)
+    refute_includes error.message, 'quote expired'
+
+    details = { 'requiredMinor' => '150310', 'availableMinor' => '150000', 'shortfallMinor' => '310', 'amountMinor' => '150000',
+                'feeTotalMinor' => '300', 'taxTotalMinor' => '10', 'currency' => 'TRY' }
+    transport = RecordingTransport.new { response(422, { 'code' => 'WALLET_BULK_INSUFFICIENT_FUNDS', 'message' => 'short', 'details' => details }) }
+    error = assert_raises(Lunixi::ApiError) { client(transport: transport).wallet.bulk_payouts.approve('batch-1') }
+    assert_equal details, error.details
+    refute Lunixi::WalletFeeErrorCode.requote_required_error?(error)
+  end
+
+  def test_card_fee_status_and_fee_refund_purpose
+    assert_equal %w[NONE RESERVED CHARGED RETURNED], Lunixi::WalletCardFeeStatus::ALL
+    assert_equal 'CASHOUT_ATM', Lunixi::WalletFeeRefund.movement_of('FEE_REFUND:CASHOUT_ATM')
+    [nil, '', 'ORDER', 'FEE_REFUND:', 'FEE_REFUND:x y'].each { |purpose| assert_nil Lunixi::WalletFeeRefund.movement_of(purpose) }
+  end
+
   private
 
   def transfer(amount:)
