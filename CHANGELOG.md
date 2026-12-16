@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.10.1 — 2026-12-16
+
+- Formatting only (`rubocop`); no behaviour change. 2.10.0 was tagged but its public CI failed on `rubocop`, so it was never uploaded to RubyGems; 2.10.1 is the first published release of the 2.10 line.
+
 ## 2.10.0 — 2026-12-16
 
 - Breaking (wallet payments): `basketItems` is now required on wallet payment requests (`POST /api/v1/wallet/payments/buy`) and on collections by payment code (`POST /api/v1/wallet/collect`); a call without a basket is refused before it is sent, and the gateway answers it with 400 `payment.order.field_required` and books nothing.
