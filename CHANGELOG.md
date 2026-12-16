@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.11.0 — 2026-12-16
+
+- Wallet operations: new list filter `participantWalletAccountId` on `GET /api/v1/wallet/operations` returns the operations whose source OR destination account is that account, both directions in one list, newest first, with one `nextCursor`; a transfer between the same account is returned once. Read the direction from each row's `sourceWalletAccountId` / `destinationWalletAccountId`.
+- Wallet operations: `participantWalletAccountId` cannot be combined with `endUserId`, `walletAccountId` or `destinationWalletAccountId` (400 `WALLET_VALIDATION`); those filters keep their one-sided meaning.
+- Wallet customer portal: `me/operations` (and its export) now lists the operations the customer received as well as sent; a received row appears once its money has moved (`COMPLETED`, `REVERSING`, `REVERSED`), carries `direction: "INCOMING"` and only `id`, `operationType`, `status`, `destinationWalletAccountId`, `asset`, `amount`, `paymentPurpose`, `createdAt`, `updatedAt`.
+
 ## 2.10.1 — 2026-12-16
 
 - Formatting only (`rubocop`); no behaviour change. 2.10.0 was tagged but its public CI failed on `rubocop`, so it was never uploaded to RubyGems; 2.10.1 is the first published release of the 2.10 line.

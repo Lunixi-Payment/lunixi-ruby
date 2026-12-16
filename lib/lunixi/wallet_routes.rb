@@ -86,7 +86,9 @@ module Lunixi # rubocop:disable Metrics/ModuleLength -- one row per catalog rout
     'getWithdrawal' => route.call('GET', '/withdrawals/:operationId', idempotency_key: false),
 
     'listOperations' => route.call('GET', '/operations',
-                                   idempotency_key: false, query: %w[endUserId walletAccountId status operationType destinationWalletAccountId] + wallet_page),
+                                   idempotency_key: false,
+                                   query: %w[endUserId walletAccountId status operationType destinationWalletAccountId
+                                             participantWalletAccountId] + wallet_page),
     'getOperation' => route.call('GET', '/operations/:operationId', idempotency_key: false),
     'getOperationReceipt' => route.call('GET', '/operations/:operationId/receipt', idempotency_key: false),
 
