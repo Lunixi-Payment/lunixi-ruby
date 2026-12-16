@@ -113,6 +113,8 @@ module Lunixi # rubocop:disable Metrics/ModuleLength -- one row per catalog rout
                                   idempotency_key: true, required: %w[code amount currency basketItems],
                                   optional: %w[orderRef paymentPurpose locale orderDescription]),
     'getPayment' => route.call('GET', '/payments/:operationId', idempotency_key: false),
+    'refundPayment' => route.call('POST', '/payments/:operationId/refund',
+                                  idempotency_key: true, optional: %w[amount currency orderRef reason]),
     'getBusinessCommission' => route.call('GET', '/business-accounts/:businessAccountId/commission', idempotency_key: false),
 
     'createQr' => route.call('POST', '/qr',

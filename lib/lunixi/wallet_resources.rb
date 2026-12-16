@@ -325,6 +325,12 @@ module Lunixi
       @invoker.data('getPayment', params: { 'operationId' => operation_id })
     end
 
+    # Refunds a completed payment in full; it becomes REVERSED. amount (must equal the paid amount),
+    # currency and orderRef are optional checks. The key is the refund's identity: retry with the same key.
+    def refund(operation_id, request = {}, idempotency_key: nil)
+      @invoker.data('refundPayment', params: { 'operationId' => operation_id }, body: request, idempotency_key: idempotency_key)
+    end
+
     def get_commission(business_account_id)
       @invoker.data('getBusinessCommission', params: { 'businessAccountId' => business_account_id })
     end
