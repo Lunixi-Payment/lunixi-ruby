@@ -304,7 +304,9 @@ module Lunixi
       @invoker = invoker
     end
 
-    # Asks the buyer (by wallet number or phone) to pay; approve it with approve.
+    # Asks the buyer (by wallet number or phone) to pay; approve it with approve. basketItems is required: what the
+    # buyer pays for, line by line (1-200 items, WalletBasketItemFields); the item prices add up to amount.
+    # orderDescription (at most 140 characters) is the order title the buyer sees.
     def request(request, idempotency_key: nil)
       @invoker.data('requestPayment', body: request, idempotency_key: idempotency_key)
     end
@@ -313,12 +315,12 @@ module Lunixi
       @invoker.data('approvePayment', params: { 'operationId' => operation_id }, body: request, idempotency_key: idempotency_key)
     end
 
-    # Collects with the payment code the buyer shows (customer-presented).
+    # Collects with the payment code the buyer shows (customer-presented). basketItems is required, as for request.
     def collect(request, idempotency_key: nil)
       @invoker.data('collectByCode', body: request, idempotency_key: idempotency_key)
     end
 
-    # { operation, history }
+    # { operation, history }; operation carries the basket (WalletBasketItemFields::DETAIL_FIELDS).
     def get(operation_id)
       @invoker.data('getPayment', params: { 'operationId' => operation_id })
     end
@@ -334,7 +336,8 @@ module Lunixi
       @invoker = invoker
     end
 
-    # Static QR codes carry no amount; dynamic ones require it.
+    # Static QR codes carry no amount; dynamic ones require it. A MERCHANT_DYNAMIC code requires basketItems (and
+    # takes orderDescription); the other types refuse a basket.
     def create(request, idempotency_key: nil)
       @invoker.data('createQr', body: request, idempotency_key: idempotency_key)
     end

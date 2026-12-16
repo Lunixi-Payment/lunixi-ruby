@@ -235,6 +235,51 @@ module Lunixi
     ALL = [NONE, RESERVED, CHARGED, RETURNED].freeze
   end
 
+  # unit of a wallet basket item (how quantity is counted); the gateway default is PIECE.
+  module WalletBasketUnit
+    PIECE = 'PIECE'
+    KG = 'KG'
+    G = 'G'
+    L = 'L'
+    ML = 'ML'
+    M = 'M'
+    HOUR = 'HOUR'
+    DAY = 'DAY'
+    MONTH = 'MONTH'
+    SERVICE = 'SERVICE'
+    ALL = [PIECE, KG, G, L, ML, M, HOUR, DAY, MONTH, SERVICE].freeze
+  end
+
+  # 400 basket errors of the wallet payment, collect and QR routes; nothing is booked.
+  module WalletBasketErrorCode
+    # basketItems is missing (payment request, collect, merchant dynamic QR).
+    REQUIRED = 'WALLET_BASKET_REQUIRED'
+    # An item or orderDescription is not valid, or a basket was sent where none is taken.
+    INVALID = 'WALLET_BASKET_INVALID'
+    # The item prices do not add up to amount.
+    TOTAL_MISMATCH = 'WALLET_BASKET_TOTAL_MISMATCH'
+    # More than 200 items, or a basket larger than 128 KB.
+    TOO_LARGE = 'WALLET_BASKET_TOO_LARGE'
+  end
+
+  # A wallet basket item: the card basket item fields plus the optional wallet fields. price is the line total in
+  # minor units and the prices add up to amount; with unitPrice, price = unitPrice x quantity - discountAmount.
+  module WalletBasketItemFields
+    REQUIRED = %w[id name price category1 itemType].freeze
+    OPTIONAL = %w[category2 productCategory quantity unit unitPrice discountAmount vatRate vatAmount sku barcode description
+                  imageUrl productUrl].freeze
+    # Item fields that carry a minor-unit amount string ("0" allowed).
+    AMOUNT_FIELDS = %w[price unitPrice discountAmount vatAmount].freeze
+    # Basket fields of a payment / operation detail (operation); all nil without a basket.
+    DETAIL_FIELDS = %w[basketItems orderDescription basketItemCount basketDigest].freeze
+    MAX_ITEMS = 200
+    ORDER_DESCRIPTION_MAX = 140
+    # quantity: a decimal string with at most 3 fraction digits, greater than 0.
+    QUANTITY_PATTERN = /\A(0|[1-9][0-9]{0,6})(\.[0-9]{1,3})?\z/
+    # vatRate: a percentage string between 0 and 100, at most 2 fraction digits.
+    VAT_RATE_PATTERN = /\A(0|[1-9][0-9]?|100)(\.[0-9]{1,2})?\z/
+  end
+
   # A fee refund credit (operationType FEE_GOODWILL_CREDIT) carries paymentPurpose FEE_REFUND:<movement> and
   # destinationRef = the record the fee was taken on.
   module WalletFeeRefund

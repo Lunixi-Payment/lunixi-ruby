@@ -103,17 +103,19 @@ module Lunixi # rubocop:disable Metrics/ModuleLength -- one row per catalog rout
     'agentTopup' => route.call('POST', '/agent-topups', idempotency_key: true, required: %w[agentId creditWalletAccountId amount currency]),
 
     'requestPayment' => route.call('POST', '/payments/buy',
-                                   idempotency_key: true, required: %w[amount currency paymentPurpose],
-                                   optional: %w[buyerWalletNo buyerPhone orderRef cashierRef otpDestination otpChannel locale]),
+                                   idempotency_key: true, required: %w[amount currency paymentPurpose basketItems],
+                                   optional: %w[buyerWalletNo buyerPhone orderRef cashierRef otpDestination otpChannel locale orderDescription]),
     'approvePayment' => route.call('POST', '/payments/:operationId/approve',
                                    idempotency_key: true, required: %w[buyerEndUserId integrityHash nonce], optional: complete_optional),
-    'collectByCode' => route.call('POST', '/collect', idempotency_key: true, required: %w[code amount currency], optional: %w[orderRef paymentPurpose locale]),
+    'collectByCode' => route.call('POST', '/collect', idempotency_key: true, required: %w[code amount currency basketItems],
+                                  optional: %w[orderRef paymentPurpose locale orderDescription]),
     'getPayment' => route.call('GET', '/payments/:operationId', idempotency_key: false),
     'getBusinessCommission' => route.call('GET', '/business-accounts/:businessAccountId/commission', idempotency_key: false),
 
     'createQr' => route.call('POST', '/qr',
                              idempotency_key: true, required: %w[qrType currency],
-                             optional: %w[targetEndUserId targetExternalCustomerId programId amount expiresInSeconds metadata]),
+                             # basketItems / orderDescription: MERCHANT_DYNAMIC only, where basketItems is required.
+                             optional: %w[targetEndUserId targetExternalCustomerId programId amount expiresInSeconds metadata basketItems orderDescription]),
     'listQr' => route.call('GET', '/qr', idempotency_key: false, query: %w[programId qrType status targetEndUserId] + wallet_page),
     'getQr' => route.call('GET', '/qr/:qrId', idempotency_key: false),
     'getQrImage' => route.call('GET', '/qr/:qrId/image', idempotency_key: false, binary: true, query: %w[format scale]),
