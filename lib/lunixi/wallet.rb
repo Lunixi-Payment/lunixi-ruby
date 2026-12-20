@@ -24,7 +24,8 @@ module Lunixi
   # calls the customer's own portal routes with that session.
   class Wallet
     attr_reader :programs, :end_users, :wallets, :deposits, :corporate, :fees, :transfers, :withdrawals, :operations, :topups,
-                :payments, :qr, :bulk_payouts, :customer_sessions
+                :payments, :qr, :bulk_payouts, :rewards, :promo_credits, :referrals, :coupons, :quests, :leaderboards,
+                :campaigns, :customer_sessions
 
     def initialize(client, clock: -> { Time.now.utc }, sleeper: ->(seconds) { sleep(seconds) })
       @client = client
@@ -42,6 +43,13 @@ module Lunixi
       @payments = WalletPayments.new(@invoker)
       @qr = WalletQr.new(@invoker)
       @bulk_payouts = WalletBulkPayouts.new(@invoker)
+      @rewards = WalletRewards.new(@invoker)
+      @promo_credits = WalletPromoCredits.new(@invoker)
+      @referrals = WalletReferrals.new(@invoker)
+      @coupons = WalletCoupons.new(@invoker)
+      @quests = WalletQuests.new(@invoker)
+      @leaderboards = WalletLeaderboards.new(@invoker)
+      @campaigns = WalletCampaigns.new(@invoker)
       @customer_sessions = WalletCustomerSessions.new(@invoker)
       # One refresher per client: the single-flight lock is per customer across every portal client this
       # Lunixi::Client hands out.

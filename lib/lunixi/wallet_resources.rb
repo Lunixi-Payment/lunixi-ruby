@@ -295,6 +295,31 @@ module Lunixi
     def agent(request, idempotency_key: nil)
       @invoker.data('agentTopup', body: request, idempotency_key: idempotency_key)
     end
+
+    # Starts a top-up by open banking, request-to-pay or shopping loan (method). Body: method,
+    # creditWalletAccountId, amount, currency; optional returnUrl, bankCode, iban, accountHolderName, buyer,
+    # billingAddress, shippingAddress. The idempotency key is required. (POST /topups/method)
+    def start_method(request, idempotency_key: nil)
+      @invoker.data('startMethodTopup', body: request, idempotency_key: idempotency_key)
+    end
+
+    # Shopping-loan top-up: starts the customer's verification (a code is sent). Body: identityNumber, birthDate,
+    # phone. (POST /topups/:operationId/loan/verification)
+    def start_loan_verification(operation_id, request)
+      @invoker.data('startLoanTopupVerification', params: { 'operationId' => operation_id }, body: request)
+    end
+
+    # Shopping-loan top-up: the loan offers after the code. Body: verificationId, code. (POST
+    # /topups/:operationId/loan/offers)
+    def get_loan_offers(operation_id, request)
+      @invoker.data('getLoanTopupOffers', params: { 'operationId' => operation_id }, body: request)
+    end
+
+    # Shopping-loan top-up: starts the chosen offer. Body: offerId. The idempotency key is required. (POST
+    # /topups/:operationId/loan/start)
+    def start_loan(operation_id, request, idempotency_key: nil)
+      @invoker.data('startLoanTopupOffer', params: { 'operationId' => operation_id }, body: request, idempotency_key: idempotency_key)
+    end
   end
 
   # wallet.payments: the end user pays the merchant. The creditor is the wallet terminal bound to the

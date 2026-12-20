@@ -22,11 +22,12 @@ module Lunixi # rubocop:disable Metrics/ModuleLength -- one row per catalog rout
                                         idempotency_key: false, optional: %w[collectionEndUserId reason expectedVersion]),
 
     # customerContact: { email } pins the code address of the customer session (requires externalCustomerId
-    # and accountType PERSONAL).
+    # and accountType PERSONAL). referralCode: the code the customer signed up with; deviceRef: your device
+    # reference for referral abuse checks.
     'createEndUser' => route.call('POST', '/end-users',
                                   idempotency_key: true, required: %w[programId accountType phone],
                                   optional: %w[externalCustomerId kycRef kycLevelCache displayName corporateAccountId defaultCurrency
-                                               customerContact]),
+                                               customerContact referralCode deviceRef]),
     'listEndUsers' => route.call('GET', '/end-users',
                                  idempotency_key: false, query: %w[programId accountType status corporateAccountId merchantCategoryState] + wallet_page),
     'getEndUserByExternalId' => route.call('GET', '/end-users/by-external/:externalCustomerId', idempotency_key: false, query: %w[programId]),
@@ -137,6 +138,121 @@ module Lunixi # rubocop:disable Metrics/ModuleLength -- one row per catalog rout
     'rejectBulkPayout' => route.call('POST', '/bulk-payouts/:batchId/reject', idempotency_key: false, optional: %w[reason]),
     'processBulkPayout' => route.call('POST', '/bulk-payouts/:batchId/process', idempotency_key: false),
     'retryFailedBulkPayout' => route.call('POST', '/bulk-payouts/:batchId/retry-failed', idempotency_key: false),
+
+    # Event rewards (reads and event reports).
+    'listRewardEventTypes' => route.call('GET', '/reward-event-types', idempotency_key: false, query: %w[programId]),
+    'submitRewardEvent' => route.call('POST', '/reward-events',
+                                      idempotency_key: false, required: %w[programId eventTypeCode eventId endUserId occurredAt],
+                                      optional: %w[attributes triggeringOperationId deviceRef attestation]),
+    'dryRunRewardEvent' => route.call('POST', '/reward-events/dry-run',
+                                      idempotency_key: false, required: %w[programId eventTypeCode eventId endUserId occurredAt],
+                                      optional: %w[attributes triggeringOperationId deviceRef attestation]),
+    'attestRewardEvent' => route.call('POST', '/reward-events/:rewardEventId/attestation', idempotency_key: false, required: %w[attestation]),
+    'listRewardEvents' => route.call('GET', '/reward-events', idempotency_key: false, query: %w[programId endUserId status eventTypeCode limit]),
+    'getRewardEvent' => route.call('GET', '/reward-events/:rewardEventId', idempotency_key: false),
+    'cancelRewardEvent' => route.call('POST', '/reward-events/:rewardEventId/cancel', idempotency_key: false, optional: %w[reason]),
+    'listRewardAwards' => route.call('GET', '/reward-awards', idempotency_key: false, query: %w[campaignId status endUserId beneficiaryRole limit]),
+    'listRewardGrants' => route.call('GET', '/reward-grants', idempotency_key: false, query: %w[campaignId endUserId status sourceKind limit]),
+    'exportRewardGrants' => route.call('GET', '/reward-grants/export', idempotency_key: false, query: %w[from to campaignId limit cursor]),
+    'getEarnOpportunities' => route.call('GET', '/end-users/:endUserId/earn-opportunities',
+                                         idempotency_key: false, query: %w[programId language], required_query: %w[programId]),
+
+    # Promo credit, granted from a campaign budget.
+    'grantPromoCredit' => route.call('POST', '/promo-credits',
+                                     idempotency_key: true, required: %w[programId campaignId endUserId amountMinor reasonCode externalRef],
+                                     optional: %w[reasonText]),
+    'listPromoCredits' => route.call('GET', '/promo-credits', idempotency_key: false, query: %w[campaignId endUserId status limit]),
+    'reversePromoCredit' => route.call('POST', '/promo-credits/:promoCreditId/reverse', idempotency_key: false, optional: %w[reason]),
+
+    # Referrals (invite and earn).
+    'getOrCreateReferralCode' => route.call('POST', '/end-users/:endUserId/referral-code', idempotency_key: false),
+    'setCustomReferralCode' => route.call('PUT', '/end-users/:endUserId/referral-code',
+                                          idempotency_key: false, required: %w[referralCode], optional: %w[campaignId]),
+    'getEndUserReferral' => route.call('GET', '/end-users/:endUserId/referral', idempotency_key: false, query: %w[language]),
+    'createReferralInvite' => route.call('POST', '/end-users/:endUserId/referral-invites', idempotency_key: false, required: %w[phone]),
+    'listReferralInvites' => route.call('GET', '/end-users/:endUserId/referral-invites', idempotency_key: false, query: %w[limit]),
+    'validateReferralCode' => route.call('GET', '/referral-codes/:code',
+                                         idempotency_key: false, query: %w[programId language], required_query: %w[programId]),
+    'attachReferral' => route.call('POST', '/referrals/attach',
+                                   idempotency_key: false, required: %w[refereeEndUserId], optional: %w[referralCode referrerEndUserId deviceRef]),
+    'getReferralFunnel' => route.call('GET', '/referrals/funnel', idempotency_key: false, query: %w[programId campaignId from to]),
+    'listTopReferrers' => route.call('GET', '/referrals/top-referrers',
+                                     idempotency_key: false, query: %w[programId campaignId from to limit], required_query: %w[programId]),
+    'listReferrals' => route.call('GET', '/referrals',
+                                  idempotency_key: false,
+                                  query: %w[programId campaignId status reason referrerEndUserId refereeEndUserId from to cursor limit]),
+    'getReferral' => route.call('GET', '/referrals/:referralId', idempotency_key: false),
+
+    # Coupons.
+    'redeemCoupon' => route.call('POST', '/coupons/redeem',
+                                 idempotency_key: true, required: %w[programId endUserId], optional: %w[couponCode qrPayload channel requestRef]),
+    'listEndUserCoupons' => route.call('GET', '/end-users/:endUserId/coupons',
+                                       idempotency_key: false, query: %w[programId language], required_query: %w[programId]),
+    'createCouponCode' => route.call('POST', '/campaigns/:campaignId/coupon-codes',
+                                     idempotency_key: false, required: %w[code], optional: %w[maxRedemptions validFrom validUntil]),
+    'generateCouponCodes' => route.call('POST', '/campaigns/:campaignId/coupon-codes/generate',
+                                        idempotency_key: true, required: %w[count], optional: %w[length prefix validFrom validUntil]),
+    'listCouponCodes' => route.call('GET', '/campaigns/:campaignId/coupon-codes', idempotency_key: false, query: %w[status batchId beforeId limit]),
+    'setCouponCodeStatus' => route.call('POST', '/coupon-codes/:couponCodeId/status', idempotency_key: false, required: %w[status]),
+    'getCouponCodeQr' => route.call('GET', '/coupon-codes/:couponCodeId/qr', idempotency_key: false),
+    'listCouponRedemptions' => route.call('GET', '/coupon-redemptions', idempotency_key: false, query: %w[campaignId endUserId status limit]),
+
+    # Quests.
+    'listEndUserQuests' => route.call('GET', '/end-users/:endUserId/quests',
+                                      idempotency_key: false, query: %w[programId language], required_query: %w[programId]),
+    'listQuestProgress' => route.call('GET', '/quest-progress', idempotency_key: false, query: %w[campaignId endUserId status limit]),
+
+    # Leaderboards.
+    'getLeaderboard' => route.call('GET', '/leaderboards/:campaignId', idempotency_key: false, query: %w[periodId endUserId]),
+    'listLeaderboardPeriods' => route.call('GET', '/campaigns/:campaignId/leaderboard-periods', idempotency_key: false, query: %w[limit]),
+    'listLeaderboardStandings' => route.call('GET', '/leaderboard-periods/:periodId/standings', idempotency_key: false, query: %w[afterRank limit]),
+
+    # Campaigns through the API (permission wallet:campaign:api). Approval stays in the panel (four eyes); a
+    # business-funded budget is confirmed with the business's one-time code.
+    'listCampaignTemplates' => route.call('GET', '/campaign-templates', idempotency_key: false),
+    'createCampaignFromTemplate' => route.call('POST', '/campaign-templates/campaigns',
+                                               idempotency_key: false, required: %w[templateKey programId name asset rewardQuantity],
+                                               optional: %w[eventTypeCode minAmountMinor rewardType rewardOptions payerType payerAccountRef totalBudgetMinor
+                                                            startsAt endsAt displayMetadata refereeRewardQuantity bonusQuantity tierEveryN]),
+    'listCampaigns' => route.call('GET', '/campaigns', idempotency_key: false, query: %w[programId kind]),
+    'createCampaign' => route.call('POST', '/campaigns',
+                                   idempotency_key: false, required: %w[programId name asset],
+                                   optional: %w[payerType payerAccountRef accrualTiming accrualDelayDays startsAt endsAt stackable priority exclusiveGroup
+                                                perOperationCapMinor minTransactionAmountMinor totalBudgetMinor perUserCapMinor displayMetadata ruleSet
+                                                calculatorType calculatorParams kind rewardForm rewardTransferable rewardExpiryDays rewardConfig rewardLimits
+                                                reviewTimeoutHours reviewTimeoutAction budgetAlertPercent paidRewardOnReversal rewardType rewardOptions
+                                                variants]),
+    'getCampaign' => route.call('GET', '/campaigns/:campaignId', idempotency_key: false),
+    'copyCampaign' => route.call('POST', '/campaigns/:campaignId/copy', idempotency_key: false, optional: %w[name startsAt endsAt]),
+    'createCampaignVersion' => route.call('POST', '/campaigns/:campaignId/versions',
+                                          idempotency_key: false, optional: %w[ruleSet calculatorType calculatorParams rewardConfig]),
+    'updateCampaignVersion' => route.call('PATCH', '/campaign-versions/:versionId',
+                                          idempotency_key: false, optional: %w[ruleSet calculatorType calculatorParams rewardConfig]),
+    'submitCampaignVersion' => route.call('POST', '/campaign-versions/:versionId/submit', idempotency_key: false),
+    'setCampaignStatus' => route.call('POST', '/campaigns/:campaignId/status', idempotency_key: false, required: %w[targetStatus]),
+    'updateCampaignDisplay' => route.call('PUT', '/campaigns/:campaignId/display', idempotency_key: false, required: %w[displayMetadata]),
+    'updateCampaignEngagementSettings' => route.call('PUT', '/campaigns/:campaignId/engagement-settings',
+                                                     idempotency_key: false, optional: %w[rewardType rewardOptions variants]),
+    'requestSponsorActivation' => route.call('POST', '/campaign-versions/:versionId/sponsor-activation', idempotency_key: false),
+    'resendSponsorCode' => route.call('POST', '/sponsor-requests/:requestId/resend', idempotency_key: false),
+    'confirmSponsorCode' => route.call('POST', '/sponsor-requests/:requestId/confirm', idempotency_key: false, required: %w[code]),
+    'cancelSponsorRequest' => route.call('POST', '/sponsor-requests/:requestId/cancel', idempotency_key: false),
+    'getSponsorBudget' => route.call('GET', '/campaigns/:campaignId/sponsor-budget', idempotency_key: false),
+    'increaseSponsorBudget' => route.call('POST', '/campaigns/:campaignId/sponsor-budget/increase',
+                                          idempotency_key: false, required: %w[newTotalBudgetMinor]),
+    'decreaseSponsorBudget' => route.call('POST', '/campaigns/:campaignId/sponsor-budget/decrease',
+                                          idempotency_key: false, required: %w[newTotalBudgetMinor]),
+    'getCampaignEngagementReport' => route.call('GET', '/campaigns/:campaignId/engagement-report', idempotency_key: false, query: %w[from to]),
+
+    # Top-up by open banking / request-to-pay / shopping loan (method); the loan steps follow the operation the
+    # method top-up returned.
+    'startMethodTopup' => route.call('POST', '/topups/method',
+                                     idempotency_key: true, required: %w[method creditWalletAccountId amount currency],
+                                     optional: %w[returnUrl bankCode iban accountHolderName buyer billingAddress shippingAddress]),
+    'startLoanTopupVerification' => route.call('POST', '/topups/:operationId/loan/verification',
+                                               idempotency_key: false, required: %w[identityNumber birthDate phone]),
+    'getLoanTopupOffers' => route.call('POST', '/topups/:operationId/loan/offers', idempotency_key: false, required: %w[verificationId code]),
+    'startLoanTopupOffer' => route.call('POST', '/topups/:operationId/loan/start', idempotency_key: true, required: %w[offerId]),
 
     # Merchant-vouched customer session (permission wallet:customer-session:create). No end-user id,
     # identity id, tenant, channel or shop name in the body (400). password: required when the customer is
