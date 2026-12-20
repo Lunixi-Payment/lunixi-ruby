@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.14.1 — 2026-12-20
+
+- Development dependencies: `action_text-trix` 2.1.21 and `crass` 1.0.10 in `Gemfile.lock` (security advisories in the Rails sample and test setup). Runtime dependencies of the gem do not change. 2.14.0 was tagged but not published to RubyGems; this release carries its wallet reward changes.
+
 ## 2.14.0 — 2026-12-20
 
 - Wallet rewards: 62 new merchant routes in `Lunixi::WALLET_ROUTES` (66 → 128) and seven resources: `wallet.rewards`, `promo_credits`, `referrals`, `coupons`, `quests`, `leaderboards`, `campaigns`. Event rewards (report an event — the same `eventId` again answers `replayed: true` —, dry-run, attestation, cancel, event/award/grant lists and grant export), promo credit (grant with a required Idempotency-Key, list, reverse), referrals (the end user's code and invites, code check before sign-up, attach, funnel, top referrers, lists), coupons (redeem with a required Idempotency-Key, the end user's coupons, coupon codes, code QR, redemptions), quests, leaderboards and the end user's earn opportunities.
