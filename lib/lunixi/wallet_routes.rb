@@ -164,7 +164,7 @@ module Lunixi # rubocop:disable Metrics/ModuleLength -- one row per catalog rout
     'listRewardGrants' => route.call('GET', '/reward-grants', idempotency_key: false, query: %w[campaignId endUserId status sourceKind limit]),
     'exportRewardGrants' => route.call('GET', '/reward-grants/export', idempotency_key: false, query: %w[from to campaignId limit cursor]),
     'getEarnOpportunities' => route.call('GET', '/end-users/:endUserId/earn-opportunities',
-                                         idempotency_key: false, query: %w[programId language], required_query: %w[programId]),
+                                         idempotency_key: false, query: %w[programId language merchantId], required_query: %w[programId]),
     'listEndUserRewardHistory' => route.call('GET', '/end-users/:endUserId/reward-history',
                                              idempotency_key: false, query: %w[language limit cursor kinds]),
 
@@ -245,14 +245,14 @@ module Lunixi # rubocop:disable Metrics/ModuleLength -- one row per catalog rout
                                                idempotency_key: false, required: %w[templateKey programId name asset rewardQuantity],
                                                optional: %w[eventTypeCode minAmountMinor rewardType rewardOptions payerType payerAccountRef totalBudgetMinor
                                                             startsAt endsAt displayMetadata refereeRewardQuantity bonusQuantity tierEveryN]),
-    'listCampaigns' => route.call('GET', '/campaigns', idempotency_key: false, query: %w[programId kind]),
+    'listCampaigns' => route.call('GET', '/campaigns', idempotency_key: false, query: %w[programId kind merchantId]),
     'createCampaign' => route.call('POST', '/campaigns',
                                    idempotency_key: false, required: %w[programId name asset],
                                    optional: %w[payerType payerAccountRef accrualTiming accrualDelayDays startsAt endsAt stackable priority exclusiveGroup
                                                 perOperationCapMinor minTransactionAmountMinor totalBudgetMinor perUserCapMinor displayMetadata ruleSet
                                                 calculatorType calculatorParams kind rewardForm rewardTransferable rewardExpiryDays rewardConfig rewardLimits
                                                 reviewTimeoutHours reviewTimeoutAction budgetAlertPercent paidRewardOnReversal rewardType rewardOptions
-                                                variants]),
+                                                variants ownerMerchantId]),
     'getCampaign' => route.call('GET', '/campaigns/:campaignId', idempotency_key: false),
     'copyCampaign' => route.call('POST', '/campaigns/:campaignId/copy', idempotency_key: false, optional: %w[name startsAt endsAt]),
     'createCampaignVersion' => route.call('POST', '/campaigns/:campaignId/versions',
