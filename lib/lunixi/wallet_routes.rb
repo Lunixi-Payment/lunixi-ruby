@@ -33,6 +33,8 @@ module Lunixi # rubocop:disable Metrics/ModuleLength -- one row per catalog rout
     'getEndUserByExternalId' => route.call('GET', '/end-users/by-external/:externalCustomerId', idempotency_key: false, query: %w[programId]),
     'getEndUser' => route.call('GET', '/end-users/:endUserId', idempotency_key: false),
     'freezeEndUser' => route.call('POST', '/end-users/:endUserId/freeze', idempotency_key: true, optional: %w[reason]),
+    'closeEndUser' => route.call('POST', '/end-users/:endUserId/close', idempotency_key: true, optional: %w[reason]),
+    'reopenEndUser' => route.call('POST', '/end-users/:endUserId/reopen', idempotency_key: true, optional: %w[reason externalCustomerId]),
     'getBalances' => route.call('GET', '/end-users/:endUserId/balances', idempotency_key: false),
     'getKycLevel' => route.call('GET', '/end-users/:endUserId/kyc-level', idempotency_key: false),
     'updateKycLevel' => route.call('PUT', '/end-users/:endUserId/kyc-level',
@@ -107,12 +109,19 @@ module Lunixi # rubocop:disable Metrics/ModuleLength -- one row per catalog rout
 
     'requestPayment' => route.call('POST', '/payments/buy',
                                    idempotency_key: true, required: %w[amount currency paymentPurpose basketItems],
-                                   optional: %w[buyerWalletNo buyerPhone orderRef cashierRef otpDestination otpChannel locale orderDescription]),
+                                   optional: %w[buyerWalletNo buyerPhone orderRef cashierRef otpDestination otpChannel locale orderDescription
+                                                couponCode pointsToUse]),
+    # Coupon / points preview at payment: reserves nothing; fees and tax are not part of it.
+    'quotePaymentDiscount' => route.call('POST', '/payments/quote',
+                                         idempotency_key: false, required: %w[amount currency],
+                                         optional: %w[buyerWalletNo buyerPhone couponCode pointsToUse]),
     'approvePayment' => route.call('POST', '/payments/:operationId/approve',
                                    idempotency_key: true, required: %w[buyerEndUserId integrityHash nonce], optional: complete_optional),
     'collectByCode' => route.call('POST', '/collect',
                                   idempotency_key: true, required: %w[code amount currency basketItems],
-                                  optional: %w[orderRef paymentPurpose locale orderDescription]),
+                                  # No pointsToUse: the customer attaches points to the payment code in the app
+                                  # (400 WALLET_POINTS_NOT_ACCEPTED).
+                                  optional: %w[orderRef paymentPurpose locale orderDescription couponCode]),
     'getPayment' => route.call('GET', '/payments/:operationId', idempotency_key: false),
     'refundPayment' => route.call('POST', '/payments/:operationId/refund',
                                   idempotency_key: true, optional: %w[amount currency orderRef reason items]),
@@ -140,7 +149,7 @@ module Lunixi # rubocop:disable Metrics/ModuleLength -- one row per catalog rout
     'retryFailedBulkPayout' => route.call('POST', '/bulk-payouts/:batchId/retry-failed', idempotency_key: false),
 
     # Event rewards (reads and event reports).
-    'listRewardEventTypes' => route.call('GET', '/reward-event-types', idempotency_key: false, query: %w[programId]),
+    'listRewardEventTypes' => route.call('GET', '/reward-event-types', idempotency_key: false, query: %w[programId status]),
     'submitRewardEvent' => route.call('POST', '/reward-events',
                                       idempotency_key: false, required: %w[programId eventTypeCode eventId endUserId occurredAt],
                                       optional: %w[attributes triggeringOperationId deviceRef attestation]),
@@ -156,6 +165,8 @@ module Lunixi # rubocop:disable Metrics/ModuleLength -- one row per catalog rout
     'exportRewardGrants' => route.call('GET', '/reward-grants/export', idempotency_key: false, query: %w[from to campaignId limit cursor]),
     'getEarnOpportunities' => route.call('GET', '/end-users/:endUserId/earn-opportunities',
                                          idempotency_key: false, query: %w[programId language], required_query: %w[programId]),
+    'listEndUserRewardHistory' => route.call('GET', '/end-users/:endUserId/reward-history',
+                                             idempotency_key: false, query: %w[language limit cursor kinds]),
 
     # Promo credit, granted from a campaign budget.
     'grantPromoCredit' => route.call('POST', '/promo-credits',
@@ -165,11 +176,31 @@ module Lunixi # rubocop:disable Metrics/ModuleLength -- one row per catalog rout
     'reversePromoCredit' => route.call('POST', '/promo-credits/:promoCreditId/reverse', idempotency_key: false, optional: %w[reason]),
 
     # Referrals (invite and earn).
+    # Unified reward ledger: every reward type in one stream; types comma-separated.
+    'exportRewardLedger' => route.call('GET', '/reward-ledger/export',
+                                       idempotency_key: false, query: %w[from to campaignId endUserId types limit cursor]),
+
+    # Customer groups (segments): lists, members, bulk add / remove on a manual group.
+    'listSegments' => route.call('GET', '/segments', idempotency_key: false, query: %w[programId]),
+    'listSegmentMembers' => route.call('GET', '/segments/:segmentId/members', idempotency_key: false, query: wallet_page),
+    'addSegmentMembers' => route.call('POST', '/segments/:segmentId/members', idempotency_key: true, required: %w[endUserIds reason]),
+    'removeSegmentMembers' => route.call('POST', '/segments/:segmentId/members/remove',
+                                         idempotency_key: true, required: %w[endUserIds reason]),
+
+    # Loyalty: summary (points, expiring points, tier, badges), points ledger, redeem.
+    'getLoyaltySummary' => route.call('GET', '/end-users/:endUserId/loyalty',
+                                      idempotency_key: false, query: %w[loyaltyProgramId expiringWithinDays]),
+    'listLoyaltyLedger' => route.call('GET', '/end-users/:endUserId/loyalty/ledger',
+                                      idempotency_key: false, query: %w[loyaltyProgramId limit cursor]),
+    'redeemLoyaltyPoints' => route.call('POST', '/end-users/:endUserId/loyalty/redeem',
+                                        idempotency_key: true, required: %w[loyaltyProgramId walletAccountId points]),
+
     'getOrCreateReferralCode' => route.call('POST', '/end-users/:endUserId/referral-code', idempotency_key: false),
     'setCustomReferralCode' => route.call('PUT', '/end-users/:endUserId/referral-code',
                                           idempotency_key: false, required: %w[referralCode], optional: %w[campaignId]),
     'getEndUserReferral' => route.call('GET', '/end-users/:endUserId/referral', idempotency_key: false, query: %w[language]),
-    'createReferralInvite' => route.call('POST', '/end-users/:endUserId/referral-invites', idempotency_key: false, required: %w[phone]),
+    'createReferralInvite' => route.call('POST', '/end-users/:endUserId/referral-invites',
+                                         idempotency_key: false, required: %w[phone], optional: %w[sendSms language]),
     'listReferralInvites' => route.call('GET', '/end-users/:endUserId/referral-invites', idempotency_key: false, query: %w[limit]),
     'validateReferralCode' => route.call('GET', '/referral-codes/:code',
                                          idempotency_key: false, query: %w[programId language], required_query: %w[programId]),
@@ -230,9 +261,13 @@ module Lunixi # rubocop:disable Metrics/ModuleLength -- one row per catalog rout
                                           idempotency_key: false, optional: %w[ruleSet calculatorType calculatorParams rewardConfig]),
     'submitCampaignVersion' => route.call('POST', '/campaign-versions/:versionId/submit', idempotency_key: false),
     'setCampaignStatus' => route.call('POST', '/campaigns/:campaignId/status', idempotency_key: false, required: %w[targetStatus]),
+    'resumeCampaign' => route.call('POST', '/campaigns/:campaignId/resume', idempotency_key: false),
     'updateCampaignDisplay' => route.call('PUT', '/campaigns/:campaignId/display', idempotency_key: false, required: %w[displayMetadata]),
     'updateCampaignEngagementSettings' => route.call('PUT', '/campaigns/:campaignId/engagement-settings',
                                                      idempotency_key: false, optional: %w[rewardType rewardOptions variants]),
+    'updateCampaignCouponPaymentSettings' => route.call('PUT', '/campaigns/:campaignId/coupon-payment',
+                                                        idempotency_key: false, required: %w[usableAtPayment],
+                                                        optional: %w[minPaymentAmountMinor]),
     'requestSponsorActivation' => route.call('POST', '/campaign-versions/:versionId/sponsor-activation', idempotency_key: false),
     'resendSponsorCode' => route.call('POST', '/sponsor-requests/:requestId/resend', idempotency_key: false),
     'confirmSponsorCode' => route.call('POST', '/sponsor-requests/:requestId/confirm', idempotency_key: false, required: %w[code]),
@@ -243,6 +278,17 @@ module Lunixi # rubocop:disable Metrics/ModuleLength -- one row per catalog rout
     'decreaseSponsorBudget' => route.call('POST', '/campaigns/:campaignId/sponsor-budget/decrease',
                                           idempotency_key: false, required: %w[newTotalBudgetMinor]),
     'getCampaignEngagementReport' => route.call('GET', '/campaigns/:campaignId/engagement-report', idempotency_key: false, query: %w[from to]),
+    # Budget change of a live campaign you fund yourself (not business-funded); another person approves it in the panel.
+    'requestCampaignBudgetChange' => route.call('POST', '/campaigns/:campaignId/budget-changes',
+                                                idempotency_key: false, required: %w[newBudgetMinor reason]),
+    'listCampaignBudgetChanges' => route.call('GET', '/campaigns/:campaignId/budget-changes', idempotency_key: false, query: %w[status limit]),
+    # Campaign announcement: sent once when the campaign first goes live; changeable only before that.
+    'getCampaignAnnouncement' => route.call('GET', '/campaigns/:campaignId/announcement', idempotency_key: false),
+    'setCampaignAnnouncement' => route.call('PUT', '/campaigns/:campaignId/announcement',
+                                            idempotency_key: false, required: %w[channels audience title body], optional: %w[segmentId sendAt]),
+    'removeCampaignAnnouncement' => route.call('DELETE', '/campaigns/:campaignId/announcement', idempotency_key: false),
+    'previewCampaignAnnouncement' => route.call('POST', '/campaigns/:campaignId/announcement/preview',
+                                                idempotency_key: false, required: %w[channels audience title body], optional: %w[segmentId sendAt]),
 
     # Top-up by open banking / request-to-pay / shopping loan (method); the loan steps follow the operation the
     # method top-up returned.

@@ -10,7 +10,8 @@ module Lunixi
       @invoker = invoker
     end
 
-    # Reward event types defined for your program. Filters: programId. (GET /reward-event-types)
+    # Reward event types defined for your program. Filters: programId, status (ACTIVE, DISABLED, ARCHIVED; all when
+    # omitted). (GET /reward-event-types)
     def list_event_types(**filters)
       @invoker.page('listRewardEventTypes', query: filters)
     end
@@ -69,10 +70,25 @@ module Lunixi
       @invoker.data('exportRewardGrants', query: filters)
     end
 
+    # The unified reward ledger: every reward type (cashback, event, referral, promo credit, coupon, quest,
+    # leaderboard, badge) in one stream, oldest first, as rows and nextCursor; amounts are minor-unit strings.
+    # Filters: from, to (window at most 366 days), campaignId, endUserId, types (comma-separated, e.g.
+    # "CASHBACK,BADGE"), limit (1-1000), cursor. Permission wallet:report:read. (GET /reward-ledger/export)
+    def export_ledger(**filters)
+      @invoker.data('exportRewardLedger', query: filters)
+    end
+
     # What the end user can earn now (campaigns open to them). Filters: programId, language (programId required).
     # (GET /end-users/:endUserId/earn-opportunities)
     def get_earn_opportunities(end_user_id, **filters)
       @invoker.data('getEarnOpportunities', params: { 'endUserId' => end_user_id }, query: filters)
+    end
+
+    # The end user's reward movements (cashback, event reward, referral, promo credit, coupon, quest, leaderboard),
+    # newest first. Filters: language, limit (1-100), cursor, kinds (comma-separated, e.g. CASHBACK,EVENT,REFERRAL; at
+    # most 10). Permission wallet:enduser:read. (GET /end-users/:endUserId/reward-history)
+    def list_history(end_user_id, **filters)
+      @invoker.page('listEndUserRewardHistory', params: { 'endUserId' => end_user_id }, query: filters)
     end
   end
 
@@ -100,6 +116,64 @@ module Lunixi
     end
   end
 
+  # wallet.segments — Customer groups (segments): list groups and members, add or remove up to 1000 customers per
+  # request on a manually managed group. Permissions wallet:segment:read / wallet:segment:write.
+  class WalletSegments
+    def initialize(invoker)
+      @invoker = invoker
+    end
+
+    # Customer groups. Filter: programId. (GET /segments)
+    def list(**filters)
+      @invoker.page('listSegments', query: filters)
+    end
+
+    # Members of a group, cursor paged. Filters: limit (1-200), cursor. (GET /segments/:segmentId/members)
+    def list_members(segment_id, **filters)
+      @invoker.page('listSegmentMembers', params: { 'segmentId' => segment_id }, query: filters)
+    end
+
+    # Adds customers to a manually managed group. Body: endUserIds (1-1000), reason (3-400 characters). Row results
+    # ADDED, ALREADY_MEMBER, NOT_FOUND. The idempotency key is required. (POST /segments/:segmentId/members)
+    def add_members(segment_id, request, idempotency_key: nil)
+      @invoker.data('addSegmentMembers', params: { 'segmentId' => segment_id }, body: request, idempotency_key: idempotency_key)
+    end
+
+    # Removes customers from a manually managed group. Body: endUserIds (1-1000), reason. Row results REMOVED,
+    # NOT_MEMBER. The idempotency key is required. (POST /segments/:segmentId/members/remove)
+    def remove_members(segment_id, request, idempotency_key: nil)
+      @invoker.data('removeSegmentMembers', params: { 'segmentId' => segment_id }, body: request, idempotency_key: idempotency_key)
+    end
+  end
+
+  # wallet.loyalty — Loyalty of an end user: points, points about to expire, tier and distance to the next tier,
+  # badges, the points ledger, and converting points into balance on the customer's own wallet account.
+  # Permissions wallet:loyalty:read / wallet:loyalty:redeem.
+  class WalletLoyalty
+    def initialize(invoker)
+      @invoker = invoker
+    end
+
+    # Points balance per loyalty program with the points expiring soon, tier with nextTier, and badges. Filters:
+    # loyaltyProgramId, expiringWithinDays (1-366, default 30). (GET /end-users/:endUserId/loyalty)
+    def get_summary(end_user_id, **filters)
+      @invoker.data('getLoyaltySummary', params: { 'endUserId' => end_user_id }, query: filters)
+    end
+
+    # Points movements, newest first. Filters: loyaltyProgramId (required when there are several loyalty
+    # programs), limit (1-200), cursor. (GET /end-users/:endUserId/loyalty/ledger)
+    def list_ledger(end_user_id, **filters)
+      @invoker.page('listLoyaltyLedger', params: { 'endUserId' => end_user_id }, query: filters)
+    end
+
+    # Converts points into balance on the customer's own wallet account, at the program's rate. Body:
+    # loyaltyProgramId, walletAccountId, points (positive integer string). The idempotency key is required.
+    # (POST /end-users/:endUserId/loyalty/redeem)
+    def redeem(end_user_id, request, idempotency_key: nil)
+      @invoker.data('redeemLoyaltyPoints', params: { 'endUserId' => end_user_id }, body: request, idempotency_key: idempotency_key)
+    end
+  end
+
   # wallet.referrals — Referrals (invite and earn): referral codes, invites, attaching a referee, funnel and
   # lists.
   class WalletReferrals
@@ -118,13 +192,15 @@ module Lunixi
       @invoker.data('setCustomReferralCode', params: { 'endUserId' => end_user_id }, body: request)
     end
 
-    # The end user's referral summary (code, invites, rewards). Filters: language. (GET
-    # /end-users/:endUserId/referral)
+    # The end user's referral summary (code, invites, rewards). rewardAvailable: the referral campaign is live and its
+    # budget is not used up. Filters: language. (GET /end-users/:endUserId/referral)
     def get_summary(end_user_id, **filters)
       @invoker.data('getEndUserReferral', params: { 'endUserId' => end_user_id }, query: filters)
     end
 
-    # Invites a phone number on behalf of the end user. Body: phone. (POST /end-users/:endUserId/referral-invites)
+    # Invites a phone number on behalf of the end user. Body: phone; optional sendSms (true: Lunixi sends the invite SMS
+    # with the SMS provider your business set up in the panel; without one, 422 and no invite is recorded) and language.
+    # The answer carries invite and smsStatus (nil without sendSms, else QUEUED). (POST /end-users/:endUserId/referral-invites)
     def create_invite(end_user_id, request)
       @invoker.data('createReferralInvite', params: { 'endUserId' => end_user_id }, body: request)
     end
@@ -332,6 +408,12 @@ module Lunixi
       @invoker.data('setCampaignStatus', params: { 'campaignId' => campaign_id }, body: request)
     end
 
+    # Resumes a paused campaign on its approved version (not a new go-live). 409 WALLET_CAMPAIGN_ENDS_AT_PASSED /
+    # WALLET_CAMPAIGN_BUDGET_EXHAUSTED. (POST /campaigns/:campaignId/resume)
+    def resume(campaign_id)
+      @invoker.data('resumeCampaign', params: { 'campaignId' => campaign_id })
+    end
+
     # Replaces what the customer sees (displayMetadata). Body: displayMetadata. (PUT /campaigns/:campaignId/display)
     def update_display(campaign_id, request)
       @invoker.data('updateCampaignDisplay', params: { 'campaignId' => campaign_id }, body: request)
@@ -341,6 +423,12 @@ module Lunixi
     # /campaigns/:campaignId/engagement-settings)
     def update_engagement_settings(campaign_id, request = {})
       @invoker.data('updateCampaignEngagementSettings', params: { 'campaignId' => campaign_id }, body: request)
+    end
+
+    # Payment-time use of a coupon campaign's coupons, also on a live campaign. Body: usableAtPayment (boolean);
+    # optional minPaymentAmountMinor (positive integer string, only when on). (PUT /campaigns/:campaignId/coupon-payment)
+    def update_coupon_payment_settings(campaign_id, request)
+      @invoker.data('updateCampaignCouponPaymentSettings', params: { 'campaignId' => campaign_id }, body: request)
     end
 
     # Asks the funding business to approve a business-funded campaign with a one-time code (answer: masked target).
@@ -385,6 +473,43 @@ module Lunixi
     # Engagement report of a campaign. Filters: from, to. (GET /campaigns/:campaignId/engagement-report)
     def get_engagement_report(campaign_id, **filters)
       @invoker.data('getCampaignEngagementReport', params: { 'campaignId' => campaign_id }, query: filters)
+    end
+
+    # Requests a new total budget for a live campaign you fund yourself (not business-funded); another authorised
+    # person approves it in the panel. Body: newBudgetMinor (positive integer string, not below spent + reserved),
+    # reason (3-400 characters). Returns change. (POST /campaigns/:campaignId/budget-changes)
+    def request_budget_change(campaign_id, request)
+      @invoker.data('requestCampaignBudgetChange', params: { 'campaignId' => campaign_id }, body: request)
+    end
+
+    # Budget change requests of a campaign and their decisions, newest first, as changes. Filters: status (PENDING,
+    # APPLIED, REJECTED, CANCELLED), limit (1-100, default 20). (GET /campaigns/:campaignId/budget-changes)
+    def list_budget_changes(campaign_id, **filters)
+      @invoker.data('listCampaignBudgetChanges', params: { 'campaignId' => campaign_id }, query: filters)
+    end
+
+    # The campaign announcement: announcement (nil without one) and editable. (GET /campaigns/:campaignId/announcement)
+    def get_announcement(campaign_id)
+      @invoker.data('getCampaignAnnouncement', params: { 'campaignId' => campaign_id })
+    end
+
+    # Saves the announcement sent once when the campaign first goes live (only before that). Body: channels (1-3 of
+    # IN_APP, EMAIL, SMS), audience (CAMPAIGN_ELIGIBLE or SEGMENT), segmentId (required with SEGMENT), title (1-160,
+    # one line), body (1-4000; at most 320 with SMS), optional sendAt (ISO 8601 with a time zone; sent at the later
+    # of first go-live and sendAt). (PUT /campaigns/:campaignId/announcement)
+    def set_announcement(campaign_id, request)
+      @invoker.data('setCampaignAnnouncement', params: { 'campaignId' => campaign_id }, body: request)
+    end
+
+    # Removes the announcement (only before the campaign first goes live). (DELETE /campaigns/:campaignId/announcement)
+    def remove_announcement(campaign_id)
+      @invoker.data('removeCampaignAnnouncement', params: { 'campaignId' => campaign_id })
+    end
+
+    # How many consenting customers the announcement would reach now: recipients, byChannel, scanned, capped. Same
+    # body as set_announcement; saves nothing. (POST /campaigns/:campaignId/announcement/preview)
+    def preview_announcement(campaign_id, request)
+      @invoker.data('previewCampaignAnnouncement', params: { 'campaignId' => campaign_id }, body: request)
     end
   end
 end

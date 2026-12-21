@@ -15,10 +15,13 @@ module Lunixi
     DETAIL_FIELDS = %w[field allowedOperation retryAfterSeconds
                        requiredMinor availableMinor shortfallMinor amountMinor feeTotalMinor taxTotalMinor currency].freeze
     # reason: a fixed SDK value derived from the answer, never its text.
+    # Kept only on 409 WALLET_ENDUSER_EXISTS (end user create / reopen): the end user that was found.
+    END_USER_EXISTS_DETAIL_FIELDS = %w[endUserId status matchedBy].freeze
     REASON_FEE_REQUOTE_REQUIRED = 'fee_requote_required'
     SAFE_DETAIL = /\A[a-zA-Z0-9_.:\[\]?-]{1,200}\z/
 
-    # details: the safe subset of the answer's details (DETAIL_FIELDS). idempotency_key: the key a
+    # details: the safe subset of the answer's details (DETAIL_FIELDS; END_USER_EXISTS_DETAIL_FIELDS too on 409
+    # WALLET_ENDUSER_EXISTS). idempotency_key: the key a
     # physical POS write sent, so a retry can reuse it.
     attr_reader :status, :code, :request_id, :retry_after, :details, :idempotency_key, :reason
 
@@ -27,18 +30,19 @@ module Lunixi
       @code = safe_identifier(code)
       @request_id = safe_identifier(request_id)
       @retry_after = retry_after
-      @details = self.class.safe_details(details)
+      @details = self.class.safe_details(details, @code)
       @idempotency_key = idempotency_key
       @reason = reason
       super(message || "Lunixi request failed (HTTP #{status})")
     end
 
-    def self.safe_details(details)
+    def self.safe_details(details, code = nil)
       return {}.freeze unless details.is_a?(Hash)
 
+      allowed = code == 'WALLET_ENDUSER_EXISTS' ? DETAIL_FIELDS + END_USER_EXISTS_DETAIL_FIELDS : DETAIL_FIELDS
       details.each_with_object({}) do |(name, value), safe|
         key = name.to_s
-        next unless DETAIL_FIELDS.include?(key)
+        next unless allowed.include?(key)
 
         safe[key] = value if value.is_a?(Integer) || value.is_a?(Float) || (value.is_a?(String) && value.match?(SAFE_DETAIL))
       end.freeze

@@ -56,6 +56,21 @@ module Lunixi
                                      idempotency_key: idempotency_key)
     end
 
+    # Closes the end user (POST /end-users/{id}/close). Every balance must be zero (409 WALLET_BALANCE_NOT_ZERO) and
+    # nothing may be pending (409 WALLET_ENDUSER_PENDING_OPERATIONS); pending rewards are taken back. The key is required.
+    def close(end_user_id, reason: nil, idempotency_key: nil)
+      @invoker.data('closeEndUser', params: { 'endUserId' => end_user_id }, body: RouteRequest.compact('reason' => reason),
+                                    idempotency_key: idempotency_key)
+    end
+
+    # Reopens a CLOSED end user, a returning customer (POST /end-users/{id}/reopen). external_customer_id links the
+    # customer's new number at your business (kept when omitted); when another end user has it the gateway answers 409
+    # WALLET_ENDUSER_EXISTS; ApiError#details carries {endUserId, status, matchedBy}. The key is required.
+    def reopen(end_user_id, reason: nil, external_customer_id: nil, idempotency_key: nil)
+      body = RouteRequest.compact('reason' => reason, 'externalCustomerId' => external_customer_id)
+      @invoker.data('reopenEndUser', params: { 'endUserId' => end_user_id }, body: body, idempotency_key: idempotency_key)
+    end
+
     def get_balances(end_user_id)
       @invoker.data('getBalances', params: { 'endUserId' => end_user_id })
     end
@@ -331,9 +346,18 @@ module Lunixi
 
     # Asks the buyer (by wallet number or phone) to pay; approve it with approve. basketItems is required: what the
     # buyer pays for, line by line (1-200 items, WalletBasketItemFields); the item prices add up to amount.
-    # orderDescription (at most 140 characters) is the order title the buyer sees.
+    # orderDescription (at most 140 characters) is the order title the buyer sees. Optional couponCode and pointsToUse
+    # (positive integer string) apply a coupon and loyalty points at payment; the answer adds discountTotal,
+    # customerCharge (taken from the buyer's balance) and discounts. The business receives the full amount.
     def request(request, idempotency_key: nil)
       @invoker.data('requestPayment', body: request, idempotency_key: idempotency_key)
+    end
+
+    # Coupon / points preview at payment: coupon discount, points used and their value, remaining amount and the most
+    # points usable. Body: amount, currency; optional buyerWalletNo, buyerPhone, couponCode, pointsToUse (omit it to
+    # read only maxUsablePoints). Reserves nothing; fees and tax are not part of it. (POST /payments/quote)
+    def quote(request)
+      @invoker.data('quotePaymentDiscount', body: request)
     end
 
     def approve(operation_id, request, idempotency_key: nil)
@@ -341,11 +365,15 @@ module Lunixi
     end
 
     # Collects with the payment code the buyer shows (customer-presented). basketItems is required, as for request.
+    # Optional couponCode applies a coupon at payment; points are chosen by the customer when creating the code
+    # (pointsToUse here is refused, 400 WALLET_POINTS_NOT_ACCEPTED). The answer carries discountTotal, customerCharge
+    # and discounts.
     def collect(request, idempotency_key: nil)
       @invoker.data('collectByCode', body: request, idempotency_key: idempotency_key)
     end
 
-    # { operation, history }; operation carries the basket (WalletBasketItemFields::DETAIL_FIELDS).
+    # { operation, history }; operation carries the basket (WalletBasketItemFields::DETAIL_FIELDS) and the coupon /
+    # points discount (discountAmount, discounts).
     def get(operation_id)
       @invoker.data('getPayment', params: { 'operationId' => operation_id })
     end
