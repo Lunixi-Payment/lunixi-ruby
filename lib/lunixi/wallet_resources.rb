@@ -26,7 +26,9 @@ module Lunixi
       @invoker = invoker
     end
 
-    # Creates an end user and their default wallet (Idempotency-Key required).
+    # Creates an end user and their default wallet (Idempotency-Key required). phone is required for PERSONAL; a
+    # BUSINESS end user may be opened without it, then externalCustomerId is required, phoneMasked is nil and the
+    # wallet cannot be found by phone.
     def create(request, idempotency_key: nil)
       @invoker.data('createEndUser', body: request, idempotency_key: idempotency_key)
     end
@@ -209,6 +211,21 @@ module Lunixi
       complete('completeW2W', operation_id, request, idempotency_key)
     end
 
+    # Sends the code of a W2W transfer again (endUserId; optional otpDestination, locale; no Idempotency-Key). Only for
+    # a transfer started with the merchant API that is still waiting for the code; the channel and the destination stay
+    # as on the first send. Refused before resendAvailableAt and after the most sends; the previous code stops working.
+    def resend_w2w_otp(operation_id, request)
+      @invoker.data('resendW2WOtp', params: { 'operationId' => operation_id }, body: request)
+    end
+
+    # Cancels a W2W transfer (endUserId; no Idempotency-Key). Only for a transfer started with the merchant API that is
+    # not completed (INITIALIZED, CHALLENGED); a completed or held one is refused (WALLET_OPERATION_STATE_INVALID). The
+    # transfer becomes FAILED (failureCode WALLET_TRANSFER_CANCELLED), the reserved limit is released and
+    # wallet.transfer.failed is sent; no money moves. A repeat returns the same answer: operationId, status, failureCode.
+    def cancel_w2w(operation_id, request)
+      @invoker.data('cancelW2W', params: { 'operationId' => operation_id }, body: request)
+    end
+
     def quote_w2_iban(request)
       @invoker.data('quoteW2Iban', body: request)
     end
@@ -260,6 +277,10 @@ module Lunixi
       @invoker = invoker
     end
 
+    # Filters: endUserId, walletAccountId, status, operationType, destinationWalletAccountId,
+    # participantWalletAccountId (source OR destination account, one cursor), createdFrom (inclusive) / createdTo
+    # (exclusive) ISO 8601, orderRefPrefix (case-sensitive, at most 128), idempotencyKey (the exact key of the request
+    # that opened the operation; an empty list: none yet, the request may still be running), limit, cursor.
     def list(**filters)
       @invoker.page('listOperations', query: filters)
     end
@@ -351,6 +372,14 @@ module Lunixi
     # customerCharge (taken from the buyer's balance) and discounts. The business receives the full amount.
     def request(request, idempotency_key: nil)
       @invoker.data('requestPayment', body: request, idempotency_key: idempotency_key)
+    end
+
+    # Platform payment (POST /payments/platform/buy, key permission wallet:payment:platform): the buyer pays any
+    # business wallet of the program, named by the business's own customer id (businessExternalCustomerId, required).
+    # The buyer is buyerExternalCustomerId, buyerWalletNo or buyerPhone. Same body as request without cashierRef (400);
+    # same answer. Approve with approve; with this permission refund works only on payments started here.
+    def platform_buy(request, idempotency_key: nil)
+      @invoker.data('requestPlatformPayment', body: request, idempotency_key: idempotency_key)
     end
 
     # Coupon / points preview at payment: coupon discount, points used and their value, remaining amount and the most

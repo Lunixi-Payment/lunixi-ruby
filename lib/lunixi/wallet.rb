@@ -174,6 +174,7 @@ module Lunixi
       end
       plain = WalletRules.apply!(name, route['rules'], plain) if route['rules']
       plain['customerContact'] = WalletRules.customer_contact!(name, plain) if plain.key?('customerContact')
+      WalletRules.end_user_phone!(name, plain) if name == 'createEndUser'
       plain
     end
 

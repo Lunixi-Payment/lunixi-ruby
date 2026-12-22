@@ -100,6 +100,21 @@ module Lunixi
       { 'email' => email }
     end
 
+    # phone is required for PERSONAL. A BUSINESS end user may be opened without it; then externalCustomerId is required
+    # (the wallet cannot be found by phone).
+    def end_user_phone!(name, plain)
+      phone = plain['phone']
+      return if phone.is_a?(String) && !phone.strip.empty?
+
+      account_type = plain['accountType']
+      raise ConfigurationError, "#{name} requires phone for accountType #{account_type}." unless account_type == WalletAccountType::BUSINESS
+
+      external = plain['externalCustomerId']
+      return if external.is_a?(String) && !external.strip.empty?
+
+      raise ConfigurationError, "#{name} requires externalCustomerId for a BUSINESS end user without phone."
+    end
+
     # X-Lunixi-End-User-Ip: the end user's IP as you saw it (IPv4 or IPv6), a signal only (not signed).
     def end_user_ip!(value)
       text = value.is_a?(String) ? value.strip : ''

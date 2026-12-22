@@ -4,7 +4,7 @@ require_relative 'test_helper'
 
 # Wallet calls go through WALLET_ROUTES: path, method, body and key rule are checked before sending.
 # Ids and values are synthetic.
-class WalletTest < Minitest::Test
+class WalletTest < Minitest::Test # rubocop:disable Metrics/ClassLength -- one test per wallet route contract
   END_USER = '0d8f6b1c-1111-4222-8333-444455556666'
   ACCOUNT = '0d8f6b1c-2222-4222-8333-444455556666'
   OPERATION = '0d8f6b1c-3333-4222-8333-444455556666'
@@ -49,6 +49,24 @@ class WalletTest < Minitest::Test
     assert_equal 'programId=prog_1&limit=20', call[:uri].query
     assert call[:headers].key?('X-Signature')
     assert_raises(Lunixi::ConfigurationError) { @wallet.end_users.list(sort: 'name') }
+  end
+
+  def test_business_end_user_without_phone_cancel_and_operation_lookup
+    @wallet.end_users.create({ programId: 'prog_1', accountType: 'BUSINESS', externalCustomerId: 'biz-1' }, idempotency_key: KEY)
+    @wallet.transfers.cancel_w2w(OPERATION, { endUserId: END_USER })
+    @wallet.operations.list(createdFrom: '2026-12-22T00:00:00Z', orderRefPrefix: 'TABLE-12-', idempotencyKey: 'ord-1')
+    create, cancel, lookup = api_calls(@transport)
+    assert_equal({ 'programId' => 'prog_1', 'accountType' => 'BUSINESS', 'externalCustomerId' => 'biz-1' }, sent_json(create))
+    assert_equal ['POST', "/api/v1/wallet/transfers/w2w/#{OPERATION}/cancel"], [cancel[:method], cancel[:uri].path]
+    assert_nil cancel[:headers]['Idempotency-Key']
+    assert_equal({ 'endUserId' => END_USER }, sent_json(cancel))
+    assert_equal({ 'createdFrom' => '2026-12-22T00:00:00Z', 'orderRefPrefix' => 'TABLE-12-', 'idempotencyKey' => 'ord-1' },
+                 URI.decode_www_form(lookup[:uri].query).to_h)
+    error = assert_raises(Lunixi::ConfigurationError) do
+      @wallet.end_users.create({ programId: 'prog_1', accountType: 'BUSINESS' }, idempotency_key: KEY)
+    end
+    assert_equal 'createEndUser requires externalCustomerId for a BUSINESS end user without phone.', error.message
+    assert_equal 3, api_calls(@transport).size
   end
 
   def test_local_errors_send_nothing

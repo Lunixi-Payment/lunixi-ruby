@@ -24,9 +24,10 @@ module Lunixi # rubocop:disable Metrics/ModuleLength -- one row per catalog rout
     # customerContact: { email } pins the code address of the customer session (requires externalCustomerId
     # and accountType PERSONAL). referralCode: the code the customer signed up with; deviceRef: your device
     # reference for referral abuse checks.
+    # phone: required for PERSONAL; a BUSINESS end user without it needs externalCustomerId.
     'createEndUser' => route.call('POST', '/end-users',
-                                  idempotency_key: true, required: %w[programId accountType phone],
-                                  optional: %w[externalCustomerId kycRef kycLevelCache displayName corporateAccountId defaultCurrency
+                                  idempotency_key: true, required: %w[programId accountType],
+                                  optional: %w[phone externalCustomerId kycRef kycLevelCache displayName corporateAccountId defaultCurrency
                                                customerContact referralCode deviceRef]),
     'listEndUsers' => route.call('GET', '/end-users',
                                  idempotency_key: false, query: %w[programId accountType status corporateAccountId merchantCategoryState] + wallet_page),
@@ -74,6 +75,11 @@ module Lunixi # rubocop:disable Metrics/ModuleLength -- one row per catalog rout
                                 optional: %w[destinationWalletNo destinationPhone paymentPurpose] + initiate_extra),
     'completeW2W' => route.call('POST', '/transfers/w2w/:operationId/complete',
                                 idempotency_key: true, required: complete_required, optional: complete_optional),
+    # Sends the code again: merchant-API transfers waiting for the code only; no key.
+    'resendW2WOtp' => route.call('POST', '/transfers/w2w/:operationId/otp/resend',
+                                 idempotency_key: false, required: %w[endUserId], optional: %w[otpDestination locale]),
+    # Cancels a merchant-API transfer that is not completed (FAILED, WALLET_TRANSFER_CANCELLED); no key.
+    'cancelW2W' => route.call('POST', '/transfers/w2w/:operationId/cancel', idempotency_key: false, required: %w[endUserId]),
 
     'quoteW2Iban' => route.call('POST', '/transfers/w2iban/quote', idempotency_key: false, required: iban_move, optional: %w[bankCode paymentPurpose]),
     'initiateW2Iban' => route.call('POST', '/transfers/w2iban',
@@ -91,7 +97,8 @@ module Lunixi # rubocop:disable Metrics/ModuleLength -- one row per catalog rout
     'listOperations' => route.call('GET', '/operations',
                                    idempotency_key: false,
                                    query: %w[endUserId walletAccountId status operationType destinationWalletAccountId
-                                             participantWalletAccountId] + wallet_page),
+                                             participantWalletAccountId createdFrom createdTo orderRefPrefix
+                                             idempotencyKey] + wallet_page),
     'getOperation' => route.call('GET', '/operations/:operationId', idempotency_key: false),
     'getOperationReceipt' => route.call('GET', '/operations/:operationId/receipt', idempotency_key: false),
 
@@ -111,6 +118,12 @@ module Lunixi # rubocop:disable Metrics/ModuleLength -- one row per catalog rout
                                    idempotency_key: true, required: %w[amount currency paymentPurpose basketItems],
                                    optional: %w[buyerWalletNo buyerPhone orderRef cashierRef otpDestination otpChannel locale orderDescription
                                                 couponCode pointsToUse]),
+    # Platform payment (wallet:payment:platform): no cashierRef, no businessAccountId.
+    'requestPlatformPayment' => route.call('POST', '/payments/platform/buy',
+                                           idempotency_key: true,
+                                           required: %w[amount currency paymentPurpose basketItems businessExternalCustomerId],
+                                           optional: %w[buyerWalletNo buyerPhone buyerExternalCustomerId orderRef otpDestination
+                                                        otpChannel locale orderDescription couponCode pointsToUse]),
     # Coupon / points preview at payment: reserves nothing; fees and tax are not part of it.
     'quotePaymentDiscount' => route.call('POST', '/payments/quote',
                                          idempotency_key: false, required: %w[amount currency],
