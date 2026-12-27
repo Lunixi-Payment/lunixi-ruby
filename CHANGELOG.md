@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.18.1 — 2026-12-27
+
+- Development dependencies: `puma` at least 8.0.5 (security advisories). The published gem and its runtime dependencies are unchanged.
+
 ## 2.18.0 — 2026-12-27
 
 - Wallet funding cards: new `end_users.start_funding_card_setup(end_user_id, request, idempotency_key:)` starts adding a card to the end user's wallet without a charge (`POST /api/v1/wallet/end-users/{endUserId}/funding-cards/setup`, Idempotency-Key required): `buyer` and `billingAddress` required (as for a card top-up), `returnUrl` (https, at most 2048, no fragment; `setupId` and `status` are added to it) and `shippingAddress` optional. Send the customer to `url` (valid 30 minutes). The answer carries `setupId`, `status` (`PENDING`, `COMPLETED`, `FAILED`), `url`, `expiresAt`, `cardId`, `card`, `alreadySaved` (the card was already in the wallet; its existing `cardId` is returned) and `failureReason`. New `end_users.get_funding_card_setup(end_user_id, setup_id)` (`GET /api/v1/wallet/end-users/{endUserId}/funding-cards/setups/{setupId}`; the same shape, `url` only while `PENDING`), `end_users.list_funding_cards(end_user_id)` (`GET /api/v1/wallet/end-users/{endUserId}/funding-cards`; masked cards only, with `cardStorageEnabled`) and `end_users.delete_funding_card(end_user_id, card_id)` (`DELETE /api/v1/wallet/end-users/{endUserId}/funding-cards/{cardId}`). The result also comes as the new webhooks `wallet.funding_card.added` and `wallet.funding_card.failed`.
@@ -298,7 +302,6 @@
 - Exact signed 64-bit fiat arithmetic and currency-aware decimal text conversion preserve values above JavaScript’s safe-integer limit.
 - See [MIGRATION-1.0.md](MIGRATION-1.0.md) before upgrading.
 
-
 ## 0.1.2 — 2026-10-31
 
 - Add strict backend payment-page URL and official embedded-form configuration helpers, without rebuilding hosted URLs from tokens.
@@ -306,7 +309,6 @@
 - Freeze and encrypt request/mode before network dispatch, cache encrypted backend URLs, retain original uncertain keys/bodies and fence replay at 23 hours.
 - Add an explicit migration preserving pre-existing orders as legacy hosted attempts; unknown legacy requests or missing URLs require reconciliation rather than a new charge.
 - Preserve nonce CSP while allowing exact operator-approved HTTPS form-action origins for provider/legacy POSTs; reject unsafe origin configuration before use.
-
 
 ## 0.1.1 — 2026-10-31
 
