@@ -280,6 +280,88 @@ module Lunixi
     VAT_RATE_PATTERN = /\A(0|[1-9][0-9]?|100)(\.[0-9]{1,2})?\z/
   end
 
+  # 4xx refusals of a payment that carries priceQuoteId (the quoteId of price_basket); nothing is booked.
+  module WalletPriceQuoteErrorCode
+    # 422: the quote is not valid for this payment.
+    INVALID = 'WALLET_PRICE_QUOTE_INVALID'
+    # 410: older than 2 minutes; price the basket again.
+    EXPIRED = 'WALLET_PRICE_QUOTE_EXPIRED'
+    # 409: already used by another payment (a quote is single use).
+    USED = 'WALLET_PRICE_QUOTE_USED'
+    # 409: another customer, terminal, basket or amount than the quote's.
+    MISMATCH = 'WALLET_PRICE_QUOTE_MISMATCH'
+    # 404: no such quote.
+    NOT_FOUND = 'WALLET_PRICE_QUOTE_NOT_FOUND'
+  end
+
+  # calculatorType of a campaign (and its versions).
+  module WalletCampaignCalculatorType
+    FIXED_AMOUNT = 'fixed_amount'
+    PERCENTAGE = 'percentage'
+    TIERED = 'tiered'
+    MULTIPLIER = 'multiplier'
+    FEE_BASED = 'fee_based'
+    PROGRESSIVE = 'progressive'
+    # { nth 2-100, bps 1-10000, repeat?, pick? CHEAPEST | MOST_EXPENSIVE, capMinor? }
+    NTH_ITEM_DISCOUNT = 'nth_item_discount'
+    # { priceMinor, quantity 1-100, repeat?, capMinor? }
+    FIXED_PRICE = 'fixed_price'
+    # { trigger, reward, rewardPriceMinor, maxPerBasket 1-100, capMinor? }; CASHBACK only.
+    BUNDLE = 'bundle'
+    ALL = [FIXED_AMOUNT, PERCENTAGE, TIERED, MULTIPLIER, FEE_BASED, PROGRESSIVE, NTH_ITEM_DISCOUNT, FIXED_PRICE, BUNDLE].freeze
+  end
+
+  # applyMode of a campaign: CASHBACK after the payment (default) or INSTANT at the till before it (price_basket ->
+  # priceQuoteId; cash CASHBACK campaigns with an amount or basket calculator, wallet payments only).
+  module WalletCampaignApplyMode
+    CASHBACK = 'CASHBACK'
+    INSTANT = 'INSTANT'
+    ALL = [CASHBACK, INSTANT].freeze
+  end
+
+  # redemptionChannel of a coupon campaign, fixed at creation: in the wallet (default) or at a partner (partnerName).
+  module WalletCouponRedemptionChannel
+    WALLET = 'WALLET'
+    PARTNER = 'PARTNER'
+    ALL = [WALLET, PARTNER].freeze
+  end
+
+  # status of a partner coupon (coupons.verify_partner / redeem_partner).
+  module WalletPartnerCouponStatus
+    VALID = 'VALID'
+    REDEEMED = 'REDEEMED'
+    EXPIRED = 'EXPIRED'
+    INACTIVE = 'INACTIVE'
+    NOT_CLAIMED = 'NOT_CLAIMED'
+    ALL = [VALID, REDEEMED, EXPIRED, INACTIVE, NOT_CLAIMED].freeze
+  end
+
+  # status of a funding card setup.
+  module WalletFundingCardSetupStatus
+    PENDING = 'PENDING'
+    COMPLETED = 'COMPLETED'
+    FAILED = 'FAILED'
+    ALL = [PENDING, COMPLETED, FAILED].freeze
+  end
+
+  # failureReason of a FAILED funding card setup (and reason of wallet.funding_card.failed).
+  module WalletFundingCardFailureReason
+    CARD_VERIFICATION_FAILED = 'CARD_VERIFICATION_FAILED'
+    EXPIRED = 'EXPIRED'
+    CARD_NOT_SAVED = 'CARD_NOT_SAVED'
+    CARD_STORAGE_DISABLED = 'CARD_STORAGE_DISABLED'
+    ALL = [CARD_VERIFICATION_FAILED, EXPIRED, CARD_NOT_SAVED, CARD_STORAGE_DISABLED].freeze
+  end
+
+  # paymentMethods of a card top-up: narrows the program's top-up form.
+  module WalletTopupFormMethod
+    CARD = 'CARD'
+    BANK_TRANSFER = 'BANK_TRANSFER'
+    OPEN_BANKING = 'OPEN_BANKING'
+    SHOPPING_LOAN = 'SHOPPING_LOAN'
+    ALL = [CARD, BANK_TRANSFER, OPEN_BANKING, SHOPPING_LOAN].freeze
+  end
+
   # A fee refund credit (operationType FEE_GOODWILL_CREDIT) carries paymentPurpose FEE_REFUND:<movement> and
   # destinationRef = the record the fee was taken on.
   module WalletFeeRefund

@@ -122,7 +122,7 @@ class WalletCustomerSessionTest < Minitest::Test # rubocop:disable Metrics/Class
   end
 
   def test_the_portal_routes_never_take_an_end_user_id_or_an_otp_channel
-    assert_equal 32, Lunixi::WALLET_PORTAL_ROUTES.size
+    assert_equal 33, Lunixi::WALLET_PORTAL_ROUTES.size
     Lunixi::WALLET_PORTAL_ROUTES.each do |name, route|
       assert route['path'].start_with?('/api/portal/v1/wallet/'), name
       fields = (route['required'] || []) + (route['optional'] || []) + (route['query'] || [])
@@ -346,6 +346,7 @@ class WalletCustomerSessionTest < Minitest::Test # rubocop:disable Metrics/Class
       p.start_operation_step_up(OPERATION, { password: 'wallet-pass-2026', locale: 'tr' }, idempotency_key: 'stepup_req_0001')
     },
     'verifyOperationStepUp' => ->(p) { p.verify_operation_step_up(OPERATION, { challengeId: CHALLENGE, code: '123456' }) },
+    'priceQrPay' => ->(p) { p.price_qr_pay({ payload: 'LNX1|MERCHANT_DYNAMIC|TRY|sig', sourceWalletAccountId: ACCOUNT }) },
     'payQr' => ->(p) { p.pay_qr({ payload: 'LNX1|P2P_STATIC|TRY|sig', sourceWalletAccountId: ACCOUNT, amount: '7500' }, idempotency_key: 'qr-pay-1') },
     'completeQrPay' => lambda { |p|
       p.complete_qr_pay(QR, { operationId: OPERATION, integrityHash: 'a' * 64, nonce: 'b' * 32, otpCode: '123456' }, idempotency_key: 'qr-complete-1')
@@ -396,6 +397,25 @@ class WalletCustomerSessionTest < Minitest::Test # rubocop:disable Metrics/Class
     redeem = api_calls(transport).find { |call| call[:uri].path.end_with?('/me/loyalty/redeem') }
     assert_equal 'redeem-key-0001', sent_json(redeem)['idempotencyKey'], 'the redeem key travels in the body'
     refute redeem[:headers].key?('Idempotency-Key')
+  end
+
+  def test_price_qr_pay_offers_the_instant_discount_and_pay_qr_carries_the_quote
+    wallet, transport = wallet_for
+    portal = wallet.portal(customer_key: CUSTOMER_KEY, token_store: Lunixi::InMemoryWalletCustomerTokenStore.new)
+    portal.save_session(issued(1))
+    payload = 'LNX1|MERCHANT_DYNAMIC|TRY|sig'
+    portal.price_qr_pay({ payload: payload, sourceWalletAccountId: ACCOUNT })
+    portal.pay_qr({ payload: payload, sourceWalletAccountId: ACCOUNT, priceQuoteId: 'q-1' }, idempotency_key: 'qr-pay-1')
+    price, pay = api_calls(transport)
+    assert_equal ['POST', '/api/portal/v1/wallet/me/qr/pay/price'], [price[:method], price[:uri].path]
+    assert_nil price[:headers]['Idempotency-Key']
+    assert_equal({ 'payload' => payload, 'sourceWalletAccountId' => ACCOUNT }, sent_json(price))
+    assert_equal 'q-1', sent_json(pay)['priceQuoteId']
+    assert_raises(Lunixi::ConfigurationError) { portal.price_qr_pay({ payload: payload, sourceWalletAccountId: 'not-a-uuid' }) }
+    assert_raises(Lunixi::ConfigurationError) do
+      portal.pay_qr({ payload: payload, sourceWalletAccountId: ACCOUNT, priceQuoteId: 'q' * 129 }, idempotency_key: 'qr-pay-2')
+    end
+    assert_equal 2, api_calls(transport).size
   end
 
   def test_phone_verification_sends_the_optional_key_only_when_given_and_signs_an_empty_body

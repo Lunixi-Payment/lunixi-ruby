@@ -73,6 +73,8 @@ module Lunixi
       @invoker.data('reopenEndUser', params: { 'endUserId' => end_user_id }, body: body, idempotency_key: idempotency_key)
     end
 
+    # Every balance row carries rewardScopes [{ amountMinor, categories, merchantIds, storeCodes, earliestExpiresAt }]:
+    # reward money usable only on matching payments (part of rewardSpendableMinor; empty: usable on every payment).
     def get_balances(end_user_id)
       @invoker.data('getBalances', params: { 'endUserId' => end_user_id })
     end
@@ -95,6 +97,34 @@ module Lunixi
     def create_wallet(end_user_id, name: nil, currencies: nil, idempotency_key: nil)
       @invoker.data('createWallet', params: { 'endUserId' => end_user_id },
                                     body: RouteRequest.compact('name' => name, 'currencies' => currencies), idempotency_key: idempotency_key)
+    end
+
+    # Opens a hosted page where the end user saves a funding card (wallet:enduser:manage, Idempotency-Key required).
+    # buyer and billingAddress are required as on the card top-up; returnUrl (https, at most 2048, no fragment) and
+    # shippingAddress are optional. Answer: setupId, endUserId, status, url, expiresAt (30 minutes), cardId, card,
+    # alreadySaved, failureReason, createdAt, completedAt. The result also arrives as wallet.funding_card.added /
+    # wallet.funding_card.failed.
+    def start_funding_card_setup(end_user_id, request, idempotency_key: nil)
+      route = WALLET_ROUTES.fetch('startFundingCardSetup')
+      body = RouteRequest.fields!(request || {}, route['required'], route['optional'], 'startFundingCardSetup')
+      OrderDetails.check!(body, 'A wallet funding card setup', basket: false)
+      @invoker.data('startFundingCardSetup', params: { 'endUserId' => end_user_id }, body: body, idempotency_key: idempotency_key)
+    end
+
+    # The state of a funding card setup (same shape as the start answer).
+    def get_funding_card_setup(end_user_id, setup_id)
+      @invoker.data('getFundingCardSetup', params: { 'endUserId' => end_user_id, 'setupId' => setup_id })
+    end
+
+    # The saved funding cards: { items: [{ id, name, maskedNumber, lastFour, expireMonth, expireYear, brand, bankName,
+    # createdAt }], cardStorageEnabled }.
+    def list_funding_cards(end_user_id)
+      @invoker.data('listFundingCards', params: { 'endUserId' => end_user_id })
+    end
+
+    # Removes a saved funding card (wallet:enduser:manage): { deleted: true }.
+    def delete_funding_card(end_user_id, card_id)
+      @invoker.data('deleteFundingCard', params: { 'endUserId' => end_user_id, 'cardId' => card_id })
     end
   end
 
@@ -308,7 +338,8 @@ module Lunixi
     # Starts a card top-up. Render checkoutFormContent (or follow redirectUrl / threeDsHtml); the wallet is
     # credited when the payment completes (wallet.topup.completed). buyer and billingAddress are required
     # (OrderDetails, no basket), shippingAddress is optional; a missing field raises ConfigurationError
-    # naming its path before sending.
+    # naming its path before sending. paymentMethods (CARD, BANK_TRANSFER, OPEN_BANKING, SHOPPING_LOAN; at most 16)
+    # only narrows the program's top-up form; a method the form does not offer is a 400.
     def start_card(request, idempotency_key: nil)
       route = WALLET_ROUTES.fetch('startCardTopup')
       body = RouteRequest.fields!(request || {}, route['required'], route['optional'], 'startCardTopup')
@@ -370,6 +401,8 @@ module Lunixi
     # orderDescription (at most 140 characters) is the order title the buyer sees. Optional couponCode and pointsToUse
     # (positive integer string) apply a coupon and loyalty points at payment; the answer adds discountTotal,
     # customerCharge (taken from the buyer's balance) and discounts. The business receives the full amount.
+    # priceQuoteId: the quoteId of price_basket (same customer, terminal, basket and amount); the instant discount is
+    # taken off what the customer pays.
     def request(request, idempotency_key: nil)
       @invoker.data('requestPayment', body: request, idempotency_key: idempotency_key)
     end
@@ -389,6 +422,15 @@ module Lunixi
       @invoker.data('quotePaymentDiscount', body: request)
     end
 
+    # Instant discount at the till before payment (POST /baskets/price, no Idempotency-Key). Body: amount, currency,
+    # basketItems (as for request); optional buyerWalletNo, buyerPhone, paymentCode (read, not consumed),
+    # orderDescription. No businessAccountId. Answer: quoteId (2 minutes, single use; nil without an INSTANT
+    # campaign), currency, amount, discountTotal, payableAmount, expiresAt, discounts [{ campaignId, amount, lines }].
+    # Pass quoteId to request / platform_buy / collect as priceQuoteId.
+    def price_basket(request)
+      @invoker.data('priceBasket', body: request)
+    end
+
     def approve(operation_id, request, idempotency_key: nil)
       @invoker.data('approvePayment', params: { 'operationId' => operation_id }, body: request, idempotency_key: idempotency_key)
     end
@@ -396,7 +438,7 @@ module Lunixi
     # Collects with the payment code the buyer shows (customer-presented). basketItems is required, as for request.
     # Optional couponCode applies a coupon at payment; points are chosen by the customer when creating the code
     # (pointsToUse here is refused, 400 WALLET_POINTS_NOT_ACCEPTED). The answer carries discountTotal, customerCharge
-    # and discounts.
+    # and discounts. priceQuoteId takes the instant discount of price_basket.
     def collect(request, idempotency_key: nil)
       @invoker.data('collectByCode', body: request, idempotency_key: idempotency_key)
     end
@@ -410,7 +452,9 @@ module Lunixi
     # Refunds a completed payment in full or in part. Without amount and items the remaining amount is
     # refunded; items ({ lineNo, amount?, quantity? }) names the returned basket lines. The payment becomes
     # REVERSED with the last refund; currency and orderRef are optional checks. The key is the refund's
-    # identity: retry with the same key; a new key is a new refund.
+    # identity: retry with the same key; a new key is a new refund. The answer adds customerRefundAmount
+    # (customerCashAmount to the main balance + customerRewardAmount to the reward balance), discountRefundAmount
+    # (the discount's share back to its payer) and totalCustomerRefunded; nil on an older refund.
     def refund(operation_id, request = {}, idempotency_key: nil)
       @invoker.data('refundPayment', params: { 'operationId' => operation_id }, body: request, idempotency_key: idempotency_key)
     end

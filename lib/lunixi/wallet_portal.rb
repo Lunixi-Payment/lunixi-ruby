@@ -164,7 +164,14 @@ module Lunixi
 
     # QR payment
 
-    # Pays a scanned QR: amount only for a static QR.
+    # Instant discount offer of a business's dynamic QR before paying (a printed static QR is refused). request:
+    # { payload, sourceWalletAccountId }. Answer as the merchant price_basket: quoteId, currency, amount,
+    # discountTotal, payableAmount, expiresAt, discounts. Pass quoteId to pay_qr as priceQuoteId.
+    def price_qr_pay(request)
+      data('priceQrPay', body: request)
+    end
+
+    # Pays a scanned QR: amount only for a static QR. priceQuoteId (at most 128): the quoteId of price_qr_pay.
     def pay_qr(request, idempotency_key: nil)
       data('payQr', body: request, idempotency_key: idempotency_key)
     end

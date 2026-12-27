@@ -257,7 +257,8 @@ module Lunixi
       @invoker.data('redeemCoupon', body: request, idempotency_key: idempotency_key)
     end
 
-    # The end user's coupons. Filters: programId, language (programId required). (GET /end-users/:endUserId/coupons)
+    # The end user's coupons (each with redemptionChannel, partnerName). Filters: programId, language (programId
+    # required). (GET /end-users/:endUserId/coupons)
     def list_for_end_user(end_user_id, **filters)
       @invoker.page('listEndUserCoupons', params: { 'endUserId' => end_user_id }, query: filters)
     end
@@ -291,9 +292,34 @@ module Lunixi
       @invoker.data('getCouponCodeQr', params: { 'couponCodeId' => coupon_code_id })
     end
 
-    # Coupon redemptions. Filters: campaignId, endUserId, status, limit. (GET /coupon-redemptions)
+    # Coupon redemptions. Filters: campaignId, endUserId, status, limit, channel (APP, QR, API, PANEL, PAYMENT,
+    # PARTNER). (GET /coupon-redemptions)
     def list_redemptions(**filters)
       @invoker.page('listCouponRedemptions', query: filters)
+    end
+
+    # "Get the code" of a coupon campaign for an end user (wallet:reward:event). Body: programId, endUserId; optional
+    # requestRef (at most 128 printable ASCII, no spaces; the same requestRef returns the same code), language (at most
+    # 16). Answer: { coupon: { code, campaignId, title, description, imageUrl, validUntil, redemptionChannel,
+    # partnerName } | nil, alreadyClaimed }; 409 WALLET_COUPON_OUT_OF_STOCK when no code is left. Sends
+    # wallet.coupon.claimed. (POST /campaigns/:campaignId/claim-code)
+    def claim_code(campaign_id, request)
+      @invoker.data('claimCouponCode', params: { 'campaignId' => campaign_id }, body: request)
+    end
+
+    # Checks a partner coupon (a key bound to the partner, wallet:coupon:partner). Body: programId, couponCode (4-40
+    # of letters, digits, spaces and dashes; spaces and dashes are dropped). Answer: { coupon: { couponCode,
+    # campaignId, campaignName, partnerName, status, validUntil, claimedAt, redemptionId, redeemedAt, partnerReference
+    # } | nil }; status VALID, REDEEMED, EXPIRED, INACTIVE or NOT_CLAIMED. (POST /coupons/partner/verify)
+    def verify_partner(request)
+      @invoker.data('verifyPartnerCoupon', body: request)
+    end
+
+    # Uses a partner coupon (wallet:coupon:partner, Idempotency-Key required). Body: programId, couponCode; optional
+    # partnerReference (at most 128). The same partnerReference returns the same use with replayed: true; another one
+    # is 409 WALLET_COUPON_ALREADY_REDEEMED. (POST /coupons/partner/redeem)
+    def redeem_partner(request, idempotency_key: nil)
+      @invoker.data('redeemPartnerCoupon', body: request, idempotency_key: idempotency_key)
     end
   end
 
@@ -353,8 +379,9 @@ module Lunixi
 
     # Creates a campaign (and its first DRAFT version) from a template. Body: templateKey, programId, name, asset,
     # rewardQuantity; optional eventTypeCode, minAmountMinor, rewardType, rewardOptions, payerType, payerAccountRef,
-    # totalBudgetMinor, startsAt, endsAt, displayMetadata, refereeRewardQuantity, bonusQuantity, tierEveryN. (POST
-    # /campaign-templates/campaigns)
+    # totalBudgetMinor, startsAt, endsAt, displayMetadata, refereeRewardQuantity, bonusQuantity, tierEveryN,
+    # basketMatch (NTH_ITEM_DISCOUNT, FIXED_PRICE, BUNDLE), rewardBasketMatch (the BUNDLE reward item). rewardQuantity
+    # "0" is accepted for BUNDLE only (the reward item is free). (POST /campaign-templates/campaigns)
     def create_from_template(request)
       @invoker.data('createCampaignFromTemplate', body: request)
     end
@@ -369,7 +396,11 @@ module Lunixi
     # perOperationCapMinor, minTransactionAmountMinor, totalBudgetMinor, perUserCapMinor, displayMetadata, ruleSet,
     # calculatorType, calculatorParams, kind, rewardForm, rewardTransferable, rewardExpiryDays, rewardConfig,
     # rewardLimits, reviewTimeoutHours, reviewTimeoutAction, budgetAlertPercent, paidRewardOnReversal, rewardType,
-    # rewardOptions, variants. (POST /campaigns)
+    # rewardOptions, variants, ownerMerchantId, rewardSpendScope ({ categories, merchants, storeCodes }, SPENDABLE
+    # rewards only), applyMode (WalletCampaignApplyMode; INSTANT discounts at the till through price_basket),
+    # redemptionChannel (WalletCouponRedemptionChannel, COUPON only, fixed at creation), partnerName (required with
+    # PARTNER, at most 80). calculatorType: WalletCampaignCalculatorType. Campaign reads carry redemptionChannel and
+    # partnerName. (POST /campaigns)
     def create(request)
       @invoker.data('createCampaign', body: request)
     end
@@ -384,14 +415,15 @@ module Lunixi
       @invoker.data('copyCampaign', params: { 'campaignId' => campaign_id }, body: request)
     end
 
-    # Adds a DRAFT version to a campaign. Optional: ruleSet, calculatorType, calculatorParams, rewardConfig. (POST
+    # Adds a DRAFT version to a campaign. Optional: ruleSet, calculatorType, calculatorParams, rewardConfig,
+    # rewardSpendScope, applyMode (nothing is taken over from the previous version). (POST
     # /campaigns/:campaignId/versions)
     def create_version(campaign_id, request = {})
       @invoker.data('createCampaignVersion', params: { 'campaignId' => campaign_id }, body: request)
     end
 
-    # Changes a DRAFT version. Optional: ruleSet, calculatorType, calculatorParams, rewardConfig. (PATCH
-    # /campaign-versions/:versionId)
+    # Changes a DRAFT version. Optional: ruleSet, calculatorType, calculatorParams, rewardConfig, rewardSpendScope
+    # (left out: kept; {}: removed), applyMode. (PATCH /campaign-versions/:versionId)
     def update_version(version_id, request = {})
       @invoker.data('updateCampaignVersion', params: { 'versionId' => version_id }, body: request)
     end
@@ -414,7 +446,8 @@ module Lunixi
       @invoker.data('resumeCampaign', params: { 'campaignId' => campaign_id })
     end
 
-    # Replaces what the customer sees (displayMetadata). Body: displayMetadata. (PUT /campaigns/:campaignId/display)
+    # Replaces what the customer sees (displayMetadata: i18n.<language>.terms, banner, actions, locations; at most
+    # 16 KB). Body: displayMetadata. (PUT /campaigns/:campaignId/display)
     def update_display(campaign_id, request)
       @invoker.data('updateCampaignDisplay', params: { 'campaignId' => campaign_id }, body: request)
     end

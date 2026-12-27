@@ -102,11 +102,15 @@ module Lunixi # rubocop:disable Metrics/ModuleLength -- one row per catalog rout
                                                  rules: { 'challengeId' => portal_uuid,
                                                           'code' => { 'pattern' => WALLET_PORTAL_ACTION_CODE_PATTERN }.freeze }.freeze),
 
+    # Instant discount offer of a business's dynamic QR (a static QR is refused); the quoteId goes to payQr.
+    'priceQrPay' => portal_route.call('POST', '/me/qr/pay/price',
+                                      idempotency_key: false, required: %w[payload sourceWalletAccountId],
+                                      rules: { 'payload' => portal_text.call(2048), 'sourceWalletAccountId' => portal_uuid }.freeze),
     # Pay a scanned QR: amount only for a static QR (a dynamic QR carries its own).
     'payQr' => portal_route.call('POST', '/me/qr/pay',
-                                 idempotency_key: true, required: %w[payload sourceWalletAccountId], optional: %w[amount locale],
+                                 idempotency_key: true, required: %w[payload sourceWalletAccountId], optional: %w[amount locale priceQuoteId],
                                  rules: { 'payload' => portal_text.call(2048), 'sourceWalletAccountId' => portal_uuid,
-                                          'locale' => portal_text.call(8) }.freeze),
+                                          'locale' => portal_text.call(8), 'priceQuoteId' => portal_text.call(128) }.freeze),
     'completeQrPay' => portal_route.call('POST', '/me/qr/pay/:qrId/complete',
                                          idempotency_key: true, required: %w[operationId integrityHash nonce], optional: %w[otpCode trustedActionToken],
                                          rules: { 'operationId' => portal_uuid, 'integrityHash' => portal_text.call(256),

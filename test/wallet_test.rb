@@ -245,6 +245,86 @@ class WalletTest < Minitest::Test # rubocop:disable Metrics/ClassLength -- one t
     [nil, '', 'ORDER', 'FEE_REFUND:', 'FEE_REFUND:x y'].each { |purpose| assert_nil Lunixi::WalletFeeRefund.movement_of(purpose) }
   end
 
+  def test_price_basket_is_unkeyed_and_the_payment_carries_the_quote
+    basket = [basket_item('10050')]
+    @wallet.payments.price_basket({ amount: '10050', currency: 'TRY', basketItems: basket, buyerWalletNo: '5810763412' })
+    @wallet.payments.request({ amount: '10050', currency: 'TRY', paymentPurpose: 'ORDER', basketItems: basket, buyerWalletNo: '5810763412',
+                               priceQuoteId: 'q-1' }, idempotency_key: KEY)
+    @wallet.payments.collect({ code: '123456', amount: '10050', currency: 'TRY', basketItems: basket, priceQuoteId: 'q-1' }, idempotency_key: KEY)
+    price, pay, collect = api_calls(@transport)
+    assert_equal ['POST', '/api/v1/wallet/baskets/price'], [price[:method], price[:uri].path]
+    assert_nil price[:headers]['Idempotency-Key']
+    assert_equal %w[amount currency basketItems buyerWalletNo], sent_json(price).keys
+    assert_equal 'q-1', sent_json(pay)['priceQuoteId']
+    assert_equal 'q-1', sent_json(collect)['priceQuoteId']
+    assert_raises(Lunixi::ConfigurationError) do
+      @wallet.payments.price_basket({ amount: '10050', currency: 'TRY', basketItems: basket, businessAccountId: ACCOUNT })
+    end
+    assert_raises(Lunixi::ConfigurationError) { @wallet.payments.price_basket({ amount: '10050', currency: 'TRY' }) }
+    assert_equal 3, api_calls(@transport).size
+  end
+
+  def test_funding_cards_setup_state_list_and_removal
+    details = order_details
+    @wallet.end_users.start_funding_card_setup(END_USER, { buyer: details[:buyer], billingAddress: details[:billingAddress],
+                                                           returnUrl: 'https://shop.example/cards' }, idempotency_key: 'fc-setup-1')
+    @wallet.end_users.get_funding_card_setup(END_USER, 'setup-1')
+    @wallet.end_users.list_funding_cards(END_USER)
+    @wallet.end_users.delete_funding_card(END_USER, 'card-1')
+    setup, state, list, removal = api_calls(@transport)
+    base = "/api/v1/wallet/end-users/#{END_USER}/funding-cards"
+    assert_equal ['POST', "#{base}/setup", 'fc-setup-1'], [setup[:method], setup[:uri].path, setup[:headers]['Idempotency-Key']]
+    assert_equal %w[buyer billingAddress returnUrl], sent_json(setup).keys
+    assert_equal ['GET', "#{base}/setups/setup-1"], [state[:method], state[:uri].path]
+    assert_equal ['GET', base], [list[:method], list[:uri].path]
+    assert_equal ['DELETE', "#{base}/card-1"], [removal[:method], removal[:uri].path]
+    assert_nil removal[:headers]['Idempotency-Key']
+    assert_raises(Lunixi::ConfigurationError) do
+      @wallet.end_users.start_funding_card_setup(END_USER, { buyer: details[:buyer], billingAddress: details[:billingAddress] })
+    end
+    error = assert_raises(Lunixi::ConfigurationError) do
+      @wallet.end_users.start_funding_card_setup(END_USER, { buyer: details[:buyer].except(:ip), billingAddress: details[:billingAddress] },
+                                                 idempotency_key: 'fc-setup-1')
+    end
+    assert_equal 'A wallet funding card setup requires the order details: buyer.ip.', error.message
+    assert_equal 4, api_calls(@transport).size
+  end
+
+  def test_claim_code_and_partner_coupons
+    @wallet.coupons.claim_code('camp-1', { programId: 'prog_1', endUserId: END_USER, requestRef: 'claim-1' })
+    @wallet.coupons.verify_partner({ programId: 'prog_1', couponCode: 'AB12-CD34' })
+    @wallet.coupons.redeem_partner({ programId: 'prog_1', couponCode: 'AB12-CD34', partnerReference: 'till-7' }, idempotency_key: 'partner-redeem-1')
+    @wallet.coupons.list_redemptions(channel: 'PARTNER')
+    claim, verify, redeem, redemptions = api_calls(@transport)
+    assert_equal ['POST', '/api/v1/wallet/campaigns/camp-1/claim-code', nil], [claim[:method], claim[:uri].path, claim[:headers]['Idempotency-Key']]
+    assert_equal({ 'programId' => 'prog_1', 'endUserId' => END_USER, 'requestRef' => 'claim-1' }, sent_json(claim))
+    assert_equal ['/api/v1/wallet/coupons/partner/verify', nil], [verify[:uri].path, verify[:headers]['Idempotency-Key']]
+    assert_equal ['/api/v1/wallet/coupons/partner/redeem', 'partner-redeem-1'], [redeem[:uri].path, redeem[:headers]['Idempotency-Key']]
+    assert_equal 'till-7', sent_json(redeem)['partnerReference']
+    assert_equal 'channel=PARTNER', redemptions[:uri].query
+    assert_raises(Lunixi::ConfigurationError) { @wallet.coupons.redeem_partner({ programId: 'prog_1', couponCode: 'AB12-CD34' }) }
+    assert_equal 4, api_calls(@transport).size
+  end
+
+  def test_card_topup_methods_and_campaign_apply_mode_scope_and_channel
+    details = order_details
+    @wallet.topups.start_card({ creditWalletAccountId: ACCOUNT, amount: '12550', currency: 'TRY', buyer: details[:buyer],
+                                billingAddress: details[:billingAddress], paymentMethods: %w[CARD BANK_TRANSFER] }, idempotency_key: KEY)
+    scope = { categories: ['GROCERY'], storeCodes: ['S-1'] }
+    @wallet.campaigns.create({ programId: 'prog_1', name: 'Instant', asset: 'TRY', applyMode: Lunixi::WalletCampaignApplyMode::INSTANT,
+                               rewardSpendScope: scope, calculatorType: Lunixi::WalletCampaignCalculatorType::NTH_ITEM_DISCOUNT })
+    @wallet.campaigns.create({ programId: 'prog_1', name: 'Partner', asset: 'TRY', kind: 'COUPON',
+                               redemptionChannel: Lunixi::WalletCouponRedemptionChannel::PARTNER, partnerName: 'Partner Cafe' })
+    topup, instant, partner = api_calls(@transport)
+    assert_equal %w[CARD BANK_TRANSFER], sent_json(topup)['paymentMethods']
+    assert_equal ['INSTANT', 'nth_item_discount', { 'categories' => ['GROCERY'], 'storeCodes' => ['S-1'] }],
+                 sent_json(instant).values_at('applyMode', 'calculatorType', 'rewardSpendScope')
+    assert_equal ['PARTNER', 'Partner Cafe'], sent_json(partner).values_at('redemptionChannel', 'partnerName')
+    assert_equal %w[CARD BANK_TRANSFER OPEN_BANKING SHOPPING_LOAN], Lunixi::WalletTopupFormMethod::ALL
+    assert_equal %w[VALID REDEEMED EXPIRED INACTIVE NOT_CLAIMED], Lunixi::WalletPartnerCouponStatus::ALL
+    assert_equal 'WALLET_PRICE_QUOTE_EXPIRED', Lunixi::WalletPriceQuoteErrorCode::EXPIRED
+  end
+
   private
 
   def transfer(amount:)
