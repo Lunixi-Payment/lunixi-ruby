@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.18.2 — 2026-12-27
+
+- Development dependencies: `rdoc` 8.2.0 in the development lock (security advisories). The published gem and its runtime dependencies are unchanged.
+
 ## 2.18.1 — 2026-12-27
 
 - Development dependencies: `puma` at least 8.0.5 (security advisories). The published gem and its runtime dependencies are unchanged.
