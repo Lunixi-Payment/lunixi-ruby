@@ -12,7 +12,7 @@ module Lunixi
 
   # Fields of one split leg.
   SPLIT_PAYMENT_LEG_FIELDS = (%w[paymentMethod cardToken card cardRewardSelection amount force3D installment installmentQuoteToken
-                                 routing] + SPLIT_LEG_BLOCK_FIELDS).freeze
+                                 methodFeeQuoteToken routing] + SPLIT_LEG_BLOCK_FIELDS).freeze
 
   # Filters of payments.list_splits (GET /payments/split).
   LIST_SPLIT_PAYMENTS_FILTERS = %w[status currency createdFrom createdTo orderId ownerRef limit after].freeze
@@ -75,26 +75,31 @@ module Lunixi
 
       method = leg['paymentMethod']
       if [nil, '', PaymentMethod::CARD].include?(method)
-        block = SPLIT_LEG_BLOCK_FIELDS.find { |field| !leg[field].nil? }
-        raise ConfigurationError, "#{path} is a card leg and cannot carry the '#{block}' block" if block
-
-        if leg.key?('cardRewardSelection')
-          value = leg['cardRewardSelection']
-          unless value.is_a?(Hash) && value.keys.sort == %w[amountMinor
-                                                            selectionId] && value['selectionId'].is_a?(String) && value['selectionId'].length == 36 &&
-                 leg['card'].is_a?(Hash) && leg['card']['cardNumber'] && !leg['cardToken'] && leg['force3D'] != true
-            raise ConfigurationError, "#{path}: reward selection requires a new-card 2D sale"
-          end
-
-          Money.minor(value['amountMinor'], positive: true)
-        end
-        RoutingPin.field!(leg, "#{path}.routing", payment_method: PaymentMethod::CARD)
+        card_leg!(leg, path)
         return
       end
       code = MethodFields.normalize_payment_method(method)
       method_leg!(leg, path, code)
       block = leg[MethodFields.block_name_of(code)]
       RoutingPin.field!(leg, "#{path}.routing", payment_method: code, block_provider_code: block['providerCode'])
+    end
+
+    def card_leg!(leg, path)
+      block = SPLIT_LEG_BLOCK_FIELDS.find { |field| !leg[field].nil? }
+      raise ConfigurationError, "#{path} is a card leg and cannot carry the '#{block}' block" if block
+      raise ConfigurationError, "#{path}: methodFeeQuoteToken cannot be sent with a card leg" unless leg['methodFeeQuoteToken'].nil?
+
+      if leg.key?('cardRewardSelection')
+        value = leg['cardRewardSelection']
+        unless value.is_a?(Hash) && value.keys.sort == %w[amountMinor
+                                                          selectionId] && value['selectionId'].is_a?(String) && value['selectionId'].length == 36 &&
+               leg['card'].is_a?(Hash) && leg['card']['cardNumber'] && !leg['cardToken'] && leg['force3D'] != true
+          raise ConfigurationError, "#{path}: reward selection requires a new-card 2D sale"
+        end
+
+        Money.minor(value['amountMinor'], positive: true)
+      end
+      RoutingPin.field!(leg, "#{path}.routing", payment_method: PaymentMethod::CARD)
     end
 
     # Query of GET /payments/split; status and currency may be a value or a list (repeated parameters).
@@ -117,6 +122,7 @@ module Lunixi
         raise ConfigurationError, "#{path}: paymentMethod #{method} cannot be a split leg; a non-card leg carries one of #{SPLIT_LEG_BLOCK_FIELDS.join(', ')}"
       end
 
+      MethodFeeQuote.token!(leg['methodFeeQuoteToken'], "#{path}.methodFeeQuoteToken") unless leg['methodFeeQuoteToken'].nil?
       other = SPLIT_LEG_BLOCK_FIELDS.find { |field| field != block_name && !leg[field].nil? }
       raise ConfigurationError, "#{path}: paymentMethod #{method} takes only the '#{block_name}' block" if other
 
@@ -160,6 +166,6 @@ module Lunixi
       values
     end
 
-    private_class_method :method_leg!, :filter_value!, :values!
+    private_class_method :card_leg!, :method_leg!, :filter_value!, :values!
   end
 end

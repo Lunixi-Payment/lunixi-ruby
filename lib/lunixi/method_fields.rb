@@ -139,4 +139,16 @@ module Lunixi
 
     private_class_method :field_key!, :scalar?, :field_value!, :nested_object!, :group!
   end
+
+  # Rules of the buyer fee quote of a non-card method.
+  module MethodFeeQuote
+    module_function
+
+    # A buyer fee quote token (pricing.quoteToken): text of at most 2048 characters.
+    def token!(value, path)
+      return value if value.is_a?(String) && !value.strip.empty? && value.length <= 2048
+
+      raise ConfigurationError, "#{path} must be a nonempty string of at most 2048 characters"
+    end
+  end
 end

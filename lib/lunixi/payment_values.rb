@@ -91,7 +91,8 @@ module Lunixi
   # Body fields of POST /payments/direct/payment.
   DIRECT_METHOD_PAYMENT_FIELDS = (%w[
     paymentMethod amount currency orderId paymentChannel paymentGroup callbackUrl locale description customerId
-    preauth buyer shippingAddress billingAddress basketItems card installment installmentQuoteToken force3D cardRewardSelection routing metadata
+    preauth buyer shippingAddress billingAddress basketItems card installment installmentQuoteToken force3D cardRewardSelection
+    methodFeeQuoteToken routing metadata
   ] + METHOD_BLOCK_FIELDS).freeze
 
   # Fields that belong to a card payment only (paymentMethod CARD).

@@ -70,13 +70,21 @@ module Lunixi
       self
     end
 
-    # Card only. true charges with 3D Secure: the response carries a REDIRECT action.
+    # Any method other than card: the method's pricing.quoteToken from payments.list_payment_methods
+    # with this amount and currency; required when the method has pricing. amount stays the sale amount
+    # and the buyer pays pricing.chargeAmount. A missing, expired or outdated quote is a 409
+    # payment.method_fee.* with the current price in details.pricing.
+    def with_method_fee_quote_token(value)
+      assign('methodFeeQuoteToken', MethodFeeQuote.token!(value, 'methodFeeQuoteToken'))
+    end
+
     # Attach the buyer-approved amount from query_card_rewards.
     def with_card_reward_selection(selection_id, amount_minor)
       @payload['cardRewardSelection'] = { 'selectionId' => text(selection_id, 'selectionId'), 'amountMinor' => Money.minor(amount_minor) }
       self
     end
 
+    # Card only. true charges with 3D Secure: the response carries a REDIRECT action.
     def with_force3d(value)
       @payload['force3D'] = boolean(value, 'force3D')
       self
@@ -210,6 +218,7 @@ module Lunixi
         card_field = CARD_ONLY_FIELDS.find { |field| !data[field].nil? }
         raise ConfigurationError, "#{card_field} can only be sent with paymentMethod CARD" if card_field
       end
+      fee_quote!(data, method)
       other = METHOD_BLOCK_FIELDS.find { |field| field != block_name && !data[field].nil? }
       raise ConfigurationError, "paymentMethod #{method} takes only the '#{block_name}' block; '#{other}' must not be sent" if other
 
@@ -218,6 +227,13 @@ module Lunixi
       return if method == PaymentMethod::CARD
 
       method_block!(block, method, block_name)
+    end
+
+    def self.fee_quote!(data, method)
+      return if data['methodFeeQuoteToken'].nil?
+      raise ConfigurationError, 'methodFeeQuoteToken cannot be sent with paymentMethod CARD' if method == PaymentMethod::CARD
+
+      MethodFeeQuote.token!(data['methodFeeQuoteToken'], 'methodFeeQuoteToken')
     end
 
     def self.method_block!(block, method, block_name)
@@ -230,7 +246,7 @@ module Lunixi
       MethodFields.method_fields!(block.except(*excluded), block_name)
     end
 
-    private_class_method :blocks!, :method_block!
+    private_class_method :blocks!, :fee_quote!, :method_block!
 
     private
 

@@ -103,4 +103,15 @@ class PaymentValuesTest < Minitest::Test
     assert_nil Lunixi::BankTransferInstruction.from_response({ 'data' => { 'action' => { 'type' => 'DISPLAY' } } })
     assert_nil Lunixi::BankTransferInstruction.from_response(nil)
   end
+
+  def test_priced_methods_and_fee_quote_token
+    @sdk.payments.list_payment_methods(amount: '100000', currency: 'TRY')
+    assert_equal 'amount=100000&currency=TRY', @transport.calls.last[:uri].query
+    assert_raises(Lunixi::ConfigurationError) { @sdk.payments.list_payment_methods(amount: '100000') }
+    build = -> { Lunixi::DirectMethodPaymentRequest.new('100000', 'TRY', 'order-1') }
+    body = build.call.with_method_fields('MOBILE_BILLING', nil).with_method_fee_quote_token('quote-1').to_h
+    assert_equal 'quote-1', body['methodFeeQuoteToken']
+    assert_raises(Lunixi::ConfigurationError) { build.call.with_method_fee_quote_token(' ') }
+    assert_raises(Lunixi::ConfigurationError) { build.call.with_card({ cardToken: 't' }).with_method_fee_quote_token('quote-1').to_h }
+  end
 end

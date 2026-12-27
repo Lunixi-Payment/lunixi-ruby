@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.19.0 — 2026-12-27
+
+- Payment methods: a method whose commission you pass on to the buyer now carries `pricing` when you list the methods with an amount and currency. Show `pricing.chargeAmount` and start the payment with `methodFeeQuoteToken` (direct payment and non-card split legs); `amount` stays the sale amount.
+
 ## 2.18.2 — 2026-12-27
 
 - Development dependencies: `rdoc` 8.2.0 in the development lock (security advisories). The published gem and its runtime dependencies are unchanged.

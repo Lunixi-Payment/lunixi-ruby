@@ -121,8 +121,19 @@ module Lunixi
     # Return merchant-enabled methods; the shared Lunixi form owns the final available list. Each method
     # lists its blockName, providerSelection, providerSelectionMode and providers with the inputFields
     # of the method block. payment_method narrows the list to one method code (QR is sent as QR_CODE).
-    def methods(payment_method: nil)
+    #
+    # amount (the sale amount in minor units) and currency, given together, add pricing to a method whose
+    # fee you pass on to the buyer: show pricing.chargeAmount and send pricing.quoteToken with
+    # DirectMethodPaymentRequest#with_method_fee_quote_token.
+    def methods(payment_method: nil, amount: nil, currency: nil)
+      raise ConfigurationError, 'list_payment_methods takes amount and currency together' if amount.nil? != currency.nil?
+
       query = payment_method.nil? ? {} : { paymentMethod: MethodFields.normalize_payment_method(payment_method) }
+      unless amount.nil?
+        raise ConfigurationError, 'Currency must be a three-letter code' unless currency.to_s.match?(/\A[A-Z]{3}\z/)
+
+        query = query.merge(amount: Money.minor(amount), currency: currency.to_s)
+      end
       client.request('GET', "#{BASE}/methods", query: query)
     end
     alias list_payment_methods methods
