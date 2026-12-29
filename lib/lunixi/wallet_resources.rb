@@ -339,7 +339,14 @@ module Lunixi
     # credited when the payment completes (wallet.topup.completed). buyer and billingAddress are required
     # (OrderDetails, no basket), shippingAddress is optional; a missing field raises ConfigurationError
     # naming its path before sending. paymentMethods (CARD, BANK_TRANSFER, OPEN_BANKING, SHOPPING_LOAN; at most 16)
-    # only narrows the program's top-up form; a method the form does not offer is a 400.
+    # only narrows the program's top-up form; a method the form does not offer is a 400. fundingCardId pays with a
+    # saved funding card of the credited account's owner (not with the saved* fields: 400; the key also needs
+    # wallet:enduser:manage: 403; an unknown or removed card: 404 WALLET_NOT_FOUND); endUserId names the owner
+    # (another end user: 400). A new card always goes through 3-D Secure; a saved funding card may be 2D when
+    # the POS limits allow it. force3D: true forces 3-D Secure (false: 400). On the form path the answer also
+    # carries checkoutToken (the form session), checkoutTokenExpiresAt (ISO-8601; start a new top-up after it),
+    # threeDsRequired (true: send the card to payments/form/3d, false: payments/form/2d) and cvcRequired (ask
+    # for the CVC unless it is false).
     def start_card(request, idempotency_key: nil)
       route = WALLET_ROUTES.fetch('startCardTopup')
       body = RouteRequest.fields!(request || {}, route['required'], route['optional'], 'startCardTopup')
@@ -347,7 +354,8 @@ module Lunixi
       @invoker.data('startCardTopup', body: body, idempotency_key: idempotency_key)
     end
 
-    # { operation, history }
+    # { operation, history }. A refused top-up carries the bank's reason as operation.declineCode (a normalized key
+    # such as INSUFFICIENT_FUNDS; nil otherwise); failureCode stays as it was.
     def get(operation_id)
       @invoker.data('getTopup', params: { 'operationId' => operation_id })
     end
@@ -363,6 +371,20 @@ module Lunixi
       @invoker.data('agentTopup', body: request, idempotency_key: idempotency_key)
     end
 
+    # The top-up methods of a program: { topupMethods, topupFormMethods }. topupMethods are the methods
+    # start_method opens (OPEN_BANKING, REQUEST_TO_PAY, SHOPPING_LOAN; empty when none); topupFormMethods the
+    # methods the card top-up form opens (WalletTopupFormMethod; ["CARD"] without a setting).
+    # (GET /programs/:programId/topup-methods)
+    def get_methods(program_id)
+      @invoker.data('getProgramTopupMethods', params: { 'programId' => program_id })
+    end
+
+    # Banks the customer can choose for a method top-up: { items: [{ bankCode, bankName }] }, empty when the
+    # program does not offer the method. Filters: programId, method (both required). (GET /topups/method/banks)
+    def list_method_banks(**filters)
+      @invoker.data('listMethodTopupBanks', query: filters)
+    end
+
     # Starts a top-up by open banking, request-to-pay or shopping loan (method). Body: method,
     # creditWalletAccountId, amount, currency; optional returnUrl, bankCode, iban, accountHolderName, buyer,
     # billingAddress, shippingAddress. The idempotency key is required. (POST /topups/method)
@@ -376,14 +398,23 @@ module Lunixi
       @invoker.data('startLoanTopupVerification', params: { 'operationId' => operation_id }, body: request)
     end
 
+    # Shopping-loan top-up: sends the started verification's code again (no body): { verificationId, maskedPhone,
+    # expiresAt, resendAvailableAt }. Within 60 seconds 429 WALLET_OTP_COOLDOWN (details.retryAfterSeconds); after
+    # five codes 429 WALLET_OTP_RESEND_LIMIT. (POST /topups/:operationId/loan/verification/resend)
+    def resend_loan_verification(operation_id)
+      @invoker.data('resendLoanTopupVerification', params: { 'operationId' => operation_id })
+    end
+
     # Shopping-loan top-up: the loan offers after the code. Body: verificationId, code. (POST
     # /topups/:operationId/loan/offers)
     def get_loan_offers(operation_id, request)
       @invoker.data('getLoanTopupOffers', params: { 'operationId' => operation_id }, body: request)
     end
 
-    # Shopping-loan top-up: starts the chosen offer. Body: offerId. The idempotency key is required. (POST
-    # /topups/:operationId/loan/start)
+    # Shopping-loan top-up: starts the chosen offer. Body: offerId; optional consent ({ textId, version,
+    # acceptedAt }: the consent text the customer accepted, acceptedAt ISO-8601 with a time zone). The
+    # idempotency key is required. Errors of the loan steps: WalletLoanTopupErrorCode.
+    # (POST /topups/:operationId/loan/start)
     def start_loan(operation_id, request, idempotency_key: nil)
       @invoker.data('startLoanTopupOffer', params: { 'operationId' => operation_id }, body: request, idempotency_key: idempotency_key)
     end

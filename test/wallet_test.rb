@@ -325,6 +325,30 @@ class WalletTest < Minitest::Test # rubocop:disable Metrics/ClassLength -- one t
     assert_equal 'WALLET_PRICE_QUOTE_EXPIRED', Lunixi::WalletPriceQuoteErrorCode::EXPIRED
   end
 
+  def test_topup_methods_method_banks_loan_resend_and_consent
+    details = order_details
+    consent = { 'textId' => 'loan-consent-tr', 'version' => '2026-12-01', 'acceptedAt' => '2026-12-27T10:15:00Z' }
+    @wallet.topups.get_methods('prog_1')
+    @wallet.topups.list_method_banks(programId: 'prog_1', method: 'OPEN_BANKING')
+    @wallet.topups.resend_loan_verification(OPERATION)
+    @wallet.topups.start_loan(OPERATION, { offerId: 'offer-1', consent: consent }, idempotency_key: KEY)
+    @wallet.topups.start_card({ creditWalletAccountId: ACCOUNT, amount: '12550', currency: 'TRY', buyer: details[:buyer],
+                                billingAddress: details[:billingAddress], fundingCardId: 'fc-1', endUserId: END_USER }, idempotency_key: KEY)
+    methods, banks, resend, start, card = api_calls(@transport)
+    assert_equal ['GET', '/api/v1/wallet/programs/prog_1/topup-methods'], [methods[:method], methods[:uri].path]
+    assert_equal ['GET', '/api/v1/wallet/topups/method/banks', 'programId=prog_1&method=OPEN_BANKING'],
+                 [banks[:method], banks[:uri].path, banks[:uri].query]
+    assert_equal ['POST', "/api/v1/wallet/topups/#{OPERATION}/loan/verification/resend", nil],
+                 [resend[:method], resend[:uri].path, resend[:headers]['Idempotency-Key']]
+    assert_equal({ 'offerId' => 'offer-1', 'consent' => consent }, sent_json(start))
+    assert_equal ['fc-1', END_USER], sent_json(card).values_at('fundingCardId', 'endUserId')
+    assert_raises(Lunixi::ConfigurationError) { @wallet.topups.list_method_banks(programId: 'prog_1') }
+    assert_equal 5, api_calls(@transport).size
+    assert_equal %w[WALLET_LOAN_CODE_INVALID WALLET_OTP_MAX_ATTEMPTS WALLET_OTP_EXPIRED WALLET_OTP_NOT_FOUND WALLET_OTP_COOLDOWN
+                    WALLET_OTP_RESEND_LIMIT WALLET_LOAN_APPLICANT_INVALID WALLET_LOAN_NOT_ELIGIBLE WALLET_OPERATION_STATE_INVALID
+                    WALLET_PAYMENT_UNAVAILABLE], Lunixi::WalletLoanTopupErrorCode::ALL
+  end
+
   private
 
   def transfer(amount:)

@@ -115,8 +115,10 @@ module Lunixi # rubocop:disable Metrics/ModuleLength -- one row per catalog rout
     'startCardTopup' => route.call('POST', '/topups/card',
                                    idempotency_key: true, required: %w[creditWalletAccountId amount currency buyer billingAddress],
                                    # paymentMethods: CARD, BANK_TRANSFER, OPEN_BANKING, SHOPPING_LOAN; only narrows the program's form.
+                                   # fundingCardId: a saved funding card of the credited account's owner; endUserId: that owner.
+                                   # force3D: only true (forces 3-D Secure); false is a 400.
                                    optional: %w[fundingMerchantId savedCardUserKey savedCardToken savedConsumerToken savedPublicCardStorageToken
-                                                returnUrl shippingAddress paymentMethods]),
+                                                returnUrl shippingAddress paymentMethods fundingCardId endUserId force3D]),
     'getTopup' => route.call('GET', '/topups/:operationId', idempotency_key: false),
     # The gateway DTO marks approverPrincipal optional, but the wallet service refuses the refund without
     # it (400 WALLET_VALIDATION): it is required in practice.
@@ -329,13 +331,20 @@ module Lunixi # rubocop:disable Metrics/ModuleLength -- one row per catalog rout
 
     # Top-up by open banking / request-to-pay / shopping loan (method); the loan steps follow the operation the
     # method top-up returned.
+    'getProgramTopupMethods' => route.call('GET', '/programs/:programId/topup-methods', idempotency_key: false),
+    'listMethodTopupBanks' => route.call('GET', '/topups/method/banks',
+                                         idempotency_key: false, query: %w[programId method], required_query: %w[programId method]),
     'startMethodTopup' => route.call('POST', '/topups/method',
                                      idempotency_key: true, required: %w[method creditWalletAccountId amount currency],
                                      optional: %w[returnUrl bankCode iban accountHolderName buyer billingAddress shippingAddress]),
     'startLoanTopupVerification' => route.call('POST', '/topups/:operationId/loan/verification',
                                                idempotency_key: false, required: %w[identityNumber birthDate phone]),
+    # A new code for the started verification (no body).
+    'resendLoanTopupVerification' => route.call('POST', '/topups/:operationId/loan/verification/resend', idempotency_key: false),
     'getLoanTopupOffers' => route.call('POST', '/topups/:operationId/loan/offers', idempotency_key: false, required: %w[verificationId code]),
-    'startLoanTopupOffer' => route.call('POST', '/topups/:operationId/loan/start', idempotency_key: true, required: %w[offerId]),
+    # consent: { textId, version, acceptedAt } of the loan consent text the customer accepted.
+    'startLoanTopupOffer' => route.call('POST', '/topups/:operationId/loan/start',
+                                        idempotency_key: true, required: %w[offerId], optional: %w[consent]),
 
     # Merchant-vouched customer session (permission wallet:customer-session:create). No end-user id,
     # identity id, tenant, channel or shop name in the body (400). password: required when the customer is
